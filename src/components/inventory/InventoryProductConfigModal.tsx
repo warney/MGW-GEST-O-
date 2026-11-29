@@ -368,6 +368,5 @@ export function InventoryProductConfigModal({
           </div>
         </div>
       </div>
-    </div>
   );
 }
