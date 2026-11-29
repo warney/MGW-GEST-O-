@@ -83,7 +83,7 @@ export function InventoryProductConfigModal({
 
   const productConversions = conversions.filter((c) => c.productId === product.id);
   const baseUnit = product.saleUnit || 'unidade';
-  const isCigarette = product.category.trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() === 'cigarros';
+  const isCigarette = product.category.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === 'cigarros';
   const quantityOptions = buildProductConversionOptions(product, conversions);
   const selectedQuantityOption = quantityOptions.find((option) => option.id === quantityUnitId) || quantityOptions[0];
 
