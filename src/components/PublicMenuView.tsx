@@ -542,7 +542,7 @@ export function PublicMenuView({
 
   function getSaleOptionDisplayLabel(option: PublicProductSaleOption): string {
     if (!isAdega) return option.displayLabel;
-    return option.displayLabel.replace(/\\bpacote\\b/gi, 'Carteira');
+    return option.displayLabel.replace(/\b(?:pacote|maço|maco)\b/gi, 'Carteira');
   }
 
   function runWithAgeGate(action: () => void) {
