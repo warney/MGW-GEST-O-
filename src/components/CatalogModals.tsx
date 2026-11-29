@@ -243,133 +243,55 @@ export function ProductFormModal({
 
           {isAdega ? (
             <>
-              {/* 1. Informações básicas */}
               <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-xs font-bold text-[#172033]">
-                      1. Informações básicas
+                    <h4 className="text-sm font-bold text-[#172033]">
+                      {editingProduct ? 'Informações do produto' : 'Vamos cadastrar seu produto'}
                     </h4>
-                    <p className="text-[11px] text-[#778094]">
-                      Identificação principal, categoria e disponibilidade do produto.
+                    <p className="text-xs text-[#778094] mt-1">
+                      Preencha apenas o essencial. Você pode completar os detalhes depois.
                     </p>
                   </div>
-                  <span className="px-2.5 py-1 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-semibold text-[#92400E]">
-                    Segmento: Adega
+                  <span className="px-2.5 py-1 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-semibold text-[#92400E] shrink-0">
+                    Adega
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="prod-name"
-                      className="block text-xs font-semibold text-[#172033] mb-1.5"
-                    >
-                      Nome do produto
-                    </label>
-                    <input
-                      id="prod-name"
-                      type="text"
-                      maxLength={80}
-                      placeholder="Ex: Cerveja Heineken Long Neck, Gin Tanqueray"
-                      value={prodName}
-                      onChange={(e) => onProdNameChange(e.target.value)}
-                      required
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="prod-cat"
-                      className="block text-xs font-semibold text-[#172033] mb-1.5"
-                    >
-                      Categoria
-                    </label>
-                    <select
-                      id="prod-cat"
-                      value={prodCategory}
-                      onChange={(e) =>
-                        onProdCategoryChange(e.target.value as ProductCategory)
-                      }
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-                    >
-                      {categoryOptions.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label
-                      htmlFor="prod-internal-code"
-                      className="block text-xs font-semibold text-[#172033] mb-1.5"
-                    >
-                      Código interno (opcional)
-                    </label>
-                    <input
-                      id="prod-internal-code"
-                      type="text"
-                      maxLength={40}
-                      placeholder="Ex: ADG-001"
-                      value={prodInternalCode}
-                      onChange={(e) => onProdInternalCodeChange?.(e.target.value)}
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono"
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="prod-description"
-                      className="block text-xs font-semibold text-[#172033] mb-1.5"
-                    >
-                      Descrição (opcional)
-                    </label>
-                    <input
-                      id="prod-description"
-                      type="text"
-                      maxLength={400}
-                      placeholder="Ex: Garrafa gelada, ideal para combos ou consumo direto"
-                      value={prodDescription}
-                      onChange={(e) => onProdDescriptionChange?.(e.target.value)}
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-                    />
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer pt-1">
-                  <input
-                    type="checkbox"
-                    checked={prodActive}
-                    onChange={(e) => onProdActiveChange(e.target.checked)}
-                    className="w-4 h-4 accent-[#F5B900] rounded"
-                  />
-                  <span>Produto ativo e disponível para venda e cardápio</span>
-                </label>
-              </section>
-
-              {/* 2. Informações comerciais */}
-              <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
                 <div>
-                  <h4 className="text-xs font-bold text-[#172033]">
-                    2. Informações comerciais e margem
-                  </h4>
-                  <p className="text-[11px] text-[#778094]">
-                    Defina preço de venda, custo de aquisição, marca e observações internas.
-                  </p>
+                  <label htmlFor="prod-name" className="block text-sm font-semibold text-[#172033] mb-1.5">
+                    Nome do produto *
+                  </label>
+                  <input
+                    id="prod-name"
+                    type="text"
+                    maxLength={80}
+                    placeholder="Ex.: Cerveja Heineken 350 ml"
+                    value={prodName}
+                    onChange={(e) => onProdNameChange(e.target.value)}
+                    required
+                    autoFocus
+                    className="w-full min-h-[48px] px-3.5 rounded-xl bg-white border border-[#D9DEE8] focus:border-[#F5B900] focus:outline-none text-base text-[#172033]"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label
-                      htmlFor="prod-price"
-                      className="block text-xs font-semibold text-[#172033] mb-1.5"
+                    <label htmlFor="prod-cat" className="block text-sm font-semibold text-[#172033] mb-1.5">
+                      Categoria *
+                    </label>
+                    <select
+                      id="prod-cat"
+                      value={prodCategory}
+                      onChange={(e) => onProdCategoryChange(e.target.value as ProductCategory)}
+                      className="w-full min-h-[48px] px-3.5 rounded-xl bg-white border border-[#D9DEE8] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
                     >
-                      Preço de venda (R$)
+                      {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="prod-price" className="block text-sm font-semibold text-[#172033] mb-1.5">
+                      Preço de venda (R$) *
                     </label>
                     <input
                       id="prod-price"
@@ -381,64 +303,135 @@ export function ProductFormModal({
                       value={prodPrice}
                       onChange={(e) => onProdPriceChange(e.target.value)}
                       required
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums"
-                    />
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="prod-cost-price"
-                      className="block text-xs font-semibold text-[#172033] mb-1.5"
-                    >
-                      Custo de aquisição (R$) (opcional)
-                    </label>
-                    <input
-                      id="prod-cost-price"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      inputMode="decimal"
-                      placeholder="0,00"
-                      value={prodCostPrice}
-                      onChange={(e) => onProdCostPriceChange?.(e.target.value)}
-                      className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums"
+                      className="w-full min-h-[48px] px-3.5 rounded-xl bg-white border border-[#D9DEE8] focus:border-[#F5B900] focus:outline-none text-base text-[#172033] font-mono tabular-nums"
                     />
                   </div>
                 </div>
 
-                <div
-                  className={`rounded-xl border p-3 text-xs ${
-                    financialsPreview.hasValidCost &&
-                    financialsPreview.grossProfitPerUnit !== null &&
-                    financialsPreview.grossProfitPerUnit < 0
-                      ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
-                      : financialsPreview.hasValidCost
-                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
-                        : 'bg-[#F7F8FC] border-[#E8EAF0] text-[#778094]'
-                  }`}
-                >
-                  {financialsPreview.hasValidCost &&
-                  financialsPreview.grossProfitPerUnit !== null ? (
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <span className="font-semibold">Lucro bruto unitário: </span>
-                        <span className="font-mono font-bold tabular-nums">
-                          {formatCurrencyBRL(financialsPreview.grossProfitPerUnit)}
-                        </span>
-                      </div>
-                      <div>
-                        <span className="font-semibold">Margem bruta sobre venda: </span>
-                        <span className="font-mono font-bold tabular-nums">
-                          {financialsPreview.marginPercent !== null
-                            ? `${financialsPreview.marginPercent.toFixed(2).replace('.', ',')}%`
-                            : '—'}
-                        </span>
-                      </div>
-                      <p className="w-full text-[11px] opacity-80">
-                        Estimativa unitária (venda - custo de aquisição). Não representa lucro líquido.
-                      </p>
+                <div>
+                  <label htmlFor="prod-cost-price" className="block text-sm font-semibold text-[#172033] mb-1.5">
+                    Custo de compra <span className="font-normal text-[#778094]">(opcional)</span>
+                  </label>
+                  <input
+                    id="prod-cost-price"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    placeholder="Quanto você paga por este produto"
+                    value={prodCostPrice}
+                    onChange={(e) => onProdCostPriceChange?.(e.target.value)}
+                    className="w-full min-h-[48px] px-3.5 rounded-xl bg-white border border-[#D9DEE8] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums"
+                  />
+                  {financialsPreview.hasValidCost && financialsPreview.grossProfitPerUnit !== null && (
+                    <p className="text-xs text-[#166534] mt-1.5">
+                      Lucro bruto estimado por unidade: <strong>{formatCurrencyBRL(financialsPreview.grossProfitPerUnit)}</strong>
+                    </p>
+                  )}
+                </div>
+
+                <label className="flex items-center gap-2.5 text-sm font-medium text-[#172033] cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={prodActive}
+                    onChange={(e) => onProdActiveChange(e.target.checked)}
+                    className="w-4 h-4 accent-[#F5B900] rounded"
+                  />
+                  <span>Produto ativo e disponível para venda</span>
+                </label>
+              </section>
+
+              <details className="rounded-xl border border-[#E8EAF0] bg-white group">
+                <summary className="cursor-pointer list-none p-4 flex items-center justify-between gap-3">
+                  <span>
+                    <span className="block text-sm font-bold text-[#172033]">Configurações adicionais</span>
+                    <span className="block text-xs text-[#778094] mt-1">Marca, volume, embalagem, código de barras e outros detalhes (opcional)</span>
+                  </span>
+                  <span className="text-xs font-semibold text-[#8A6200] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-3 py-2 shrink-0 group-open:hidden">Adicionar</span>
+                  <span className="text-xs font-semibold text-[#778094] bg-[#F7F8FC] border border-[#E8EAF0] rounded-lg px-3 py-2 shrink-0 hidden group-open:inline-flex">Recolher</span>
+                </summary>
+                <div className="border-t border-[#E8EAF0] p-4 space-y-4">
+                  <p className="text-xs text-[#778094]">
+                    Não precisa preencher tudo agora. Essas informações ajudam no controle profissional do estoque e na identificação dos produtos.
+                  </p>
+                  <div>
+                    <label htmlFor="prod-description" className="block text-sm font-semibold text-[#172033] mb-1.5">Descrição (opcional)</label>
+                    <input id="prod-description" type="text" maxLength={400} placeholder="Uma breve descrição do produto" value={prodDescription} onChange={(e) => onProdDescriptionChange?.(e.target.value)} className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]" />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="prod-brand" className="block text-sm font-semibold text-[#172033] mb-1.5">Marca (opcional)</label>
+                      <input id="prod-brand" type="text" maxLength={80} list="adega-product-brands" placeholder="Ex.: Heineken, Red Bull, Smirnoff" value={prodBrand} onChange={(e) => onProdBrandChange?.(e.target.value)} className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]" />
+                      <datalist id="adega-product-brands">{availableBrands.map((brandName) => <option key={brandName} value={brandName} />)}</datalist>
                     </div>
-                  ) : (
+                    <div>
+                      <label htmlFor="prod-internal-code" className="block text-sm font-semibold text-[#172033] mb-1.5">Código interno (opcional)</label>
+                      <input id="prod-internal-code" type="text" maxLength={40} placeholder="Ex.: ADG-001" value={prodInternalCode} onChange={(e) => onProdInternalCodeChange?.(e.target.value)} className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono" />
+                    </div>
+                  </div>
+                  <div>
+                    <label htmlFor="prod-notes" className="block text-sm font-semibold text-[#172033] mb-1.5">Observações internas (opcional)</label>
+                    <input id="prod-notes" type="text" maxLength={400} placeholder="Ex.: vender gelada, embalagem retornável..." value={prodNotes} onChange={(e) => onProdNotesChange?.(e.target.value)} className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]" />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-barcode" className="block text-sm font-semibold text-[#172033] mb-1.5">Código de barras (opcional)</label>
+                    <input id="prod-barcode" type="text" inputMode="numeric" autoComplete="off" maxLength={18} placeholder="Digite ou use o leitor USB" value={prodBarcode} onChange={(e) => onProdBarcodeChange?.(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }} className="w-full min-h-[44px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums" />
+                    {barcodeDuplicateProductName ? <p className="text-xs text-[#B91C1C] mt-1">Este código já está cadastrado em “{barcodeDuplicateProductName}”.</p> : hasInvalidBarcodePreview ? <p className="text-xs text-[#B45309] mt-1">Use de 8 a 14 dígitos numéricos.</p> : <p className="text-xs text-[#778094] mt-1">Opcional. Pode deixar em branco.</p>}
+                  </div>
+                  <div className="rounded-xl bg-[#F7F8FC] p-3 space-y-3">
+                    <div>
+                      <h5 className="text-sm font-semibold text-[#172033]">Volume do produto</h5>
+                      <p className="text-xs text-[#778094] mt-0.5">Ex.: 350 ml, 1 litro ou 2 litros.</p>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="prod-volume-value" className="block text-xs font-semibold text-[#172033] mb-1.5">Quantidade</label>
+                        <input id="prod-volume-value" type="number" min="0" step="any" inputMode="decimal" placeholder="Ex.: 350" value={prodVolumeValue} onChange={(e) => onProdVolumeValueChange?.(e.target.value)} className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]" />
+                      </div>
+                      <div>
+                        <label htmlFor="prod-volume-unit" className="block text-xs font-semibold text-[#172033] mb-1.5">Unidade</label>
+                        <select id="prod-volume-unit" value={prodVolumeUnit} onChange={(e) => onProdVolumeUnitChange?.(e.target.value)} className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]">
+                          <option value="">Não informar</option>
+                          {PRODUCT_VOLUME_UNITS.map((unit) => <option key={unit} value={unit}>{PRODUCT_VOLUME_UNIT_LABELS[unit]}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="rounded-xl bg-[#F7F8FC] p-3 space-y-3">
+                    <div>
+                      <h5 className="text-sm font-semibold text-[#172033]">Como você vende este produto?</h5>
+                      <p className="text-xs text-[#778094] mt-0.5">Escolha a apresentação de venda.</p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="prod-sale-unit" className="block text-xs font-semibold text-[#172033] mb-1.5">Unidade de venda</label>
+                        <select id="prod-sale-unit" value={prodSaleUnit} onChange={(e) => onProdSaleUnitChange?.(e.target.value as ProductSaleUnit)} className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]">
+                          {PRODUCT_SALE_UNITS.map((unit) => <option key={unit} value={unit}>{PRODUCT_SALE_UNIT_LABELS[unit]}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="prod-package-type" className="block text-xs font-semibold text-[#172033] mb-1.5">Tipo de embalagem</label>
+                        <select id="prod-package-type" value={prodPackageType} onChange={(e) => { const nextPkg = e.target.value as ProductPackageType; onProdPackageTypeChange?.(nextPkg); if (nextPkg === 'individual') onProdUnitsPerPackageChange?.('1'); }} className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]">
+                          {PRODUCT_PACKAGE_TYPES.map((pkg) => <option key={pkg} value={pkg}>{PRODUCT_PACKAGE_TYPE_LABELS[pkg]}</option>)}
+                        </select>
+                      </div>
+                    </div>
+                    {prodPackageType !== 'individual' && (
+                      <div>
+                        <label htmlFor="prod-units-per-package" className="block text-xs font-semibold text-[#172033] mb-1.5">Quantas unidades vêm na embalagem?</label>
+                        <input id="prod-units-per-package" type="number" min="1" max="1000" step="1" inputMode="numeric" value={prodUnitsPerPackage} onChange={(e) => onProdUnitsPerPackageChange?.(e.target.value)} className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums" />
+                        <div className="flex flex-wrap gap-2 mt-2">
+                          {[1, 6, 12, 24].filter((qty) => qty !== 1).map((qty) => (
+                            <button key={qty} type="button" onClick={() => onProdUnitsPerPackageChange?.(String(qty))} className={`px-3 py-1.5 rounded-lg border text-xs font-semibold ${prodUnitsPerPackage === String(qty) ? 'bg-[#FFF2BE] border-[#F5B900] text-[#172033]' : 'bg-white border-[#E8EAF0] text-[#778094]'}`}>Com {qty} unidades</button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </details>
+            </>
+          ) : (
                     <p>
                       Informe o custo de aquisição acima de R$ 0,00 para calcular margem e lucro bruto unitário.
                     </p>
@@ -766,60 +759,62 @@ export function ProductFormModal({
             </>
           )}
 
-          <section className="rounded-xl border border-[#E8EAF0] bg-white p-3.5 space-y-2.5">
-            <div>
-              <h4 className="text-xs font-bold text-[#172033]">
-                Grupos de adicionais deste produto
-              </h4>
-              <p className="text-[11px] text-[#778094] mt-0.5">
-                Selecione os grupos que o cliente poderá escolher no cardápio. Um
-                grupo pode ser reutilizado em vários produtos.
-              </p>
-            </div>
-
-            {addonGroups.length === 0 ? (
-              <p className="text-xs text-[#778094] bg-[#F7F8FC] rounded-lg px-3 py-2">
-                Nenhum grupo de adicionais cadastrado ainda. Crie grupos na aba
-                Adicionais.
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {addonGroups.map((group) => {
-                  const checked = selectedAddonGroupIds.includes(group.id);
-                  return (
-                    <label
-                      key={group.id}
-                      className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
-                        checked
-                          ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#172033]'
-                          : 'bg-[#F7F8FC]/60 border-[#E8EAF0] text-[#172033] hover:border-[#D5D9E4]'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) =>
-                          onToggleAddonGroupId(group.id, e.target.checked)
-                        }
-                        className="w-4 h-4 mt-0.5 accent-[#F5B900] rounded shrink-0"
-                      />
-                      <span className="min-w-0">
-                        <span className="block font-semibold truncate">
-                          {group.name}
-                        </span>
-                        <span className="block text-[11px] text-[#778094] font-mono tabular-nums mt-0.5">
-                          {group.options.length}{' '}
-                          {group.options.length === 1 ? 'opção' : 'opções'} ·{' '}
-                          {group.isRequired ? 'Obrigatório' : 'Opcional'} (mín.{' '}
-                          {group.minSelect} / máx. {group.maxSelect})
-                        </span>
-                      </span>
-                    </label>
-                  );
-                })}
+          {!isAdega && (
+            <section className="rounded-xl border border-[#E8EAF0] bg-white p-3.5 space-y-2.5">
+              <div>
+                <h4 className="text-xs font-bold text-[#172033]">
+                  Grupos de adicionais deste produto
+                </h4>
+                <p className="text-[11px] text-[#778094] mt-0.5">
+                  Selecione os grupos que o cliente poderá escolher no cardápio. Um
+                  grupo pode ser reutilizado em vários produtos.
+                </p>
               </div>
-            )}
-          </section>
+  
+              {addonGroups.length === 0 ? (
+                <p className="text-xs text-[#778094] bg-[#F7F8FC] rounded-lg px-3 py-2">
+                  Nenhum grupo de adicionais cadastrado ainda. Crie grupos na aba
+                  Adicionais.
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {addonGroups.map((group) => {
+                    const checked = selectedAddonGroupIds.includes(group.id);
+                    return (
+                      <label
+                        key={group.id}
+                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#172033]'
+                            : 'bg-[#F7F8FC]/60 border-[#E8EAF0] text-[#172033] hover:border-[#D5D9E4]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            onToggleAddonGroupId(group.id, e.target.checked)
+                          }
+                          className="w-4 h-4 mt-0.5 accent-[#F5B900] rounded shrink-0"
+                        />
+                        <span className="min-w-0">
+                          <span className="block font-semibold truncate">
+                            {group.name}
+                          </span>
+                          <span className="block text-[11px] text-[#778094] font-mono tabular-nums mt-0.5">
+                            {group.options.length}{' '}
+                            {group.options.length === 1 ? 'opção' : 'opções'} ·{' '}
+                            {group.isRequired ? 'Obrigatório' : 'Opcional'} (mín.{' '}
+                            {group.minSelect} / máx. {group.maxSelect})
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
 
           <ImageUploadField
             label="Foto do produto (opcional)"
