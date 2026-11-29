@@ -576,7 +576,7 @@ export function buildPublicProductSaleOptions(
 ): PublicProductSaleOption[] {
   const baseUnitLabel = normalizeSaleUnit(product.saleUnit);
   const basePrice = roundCurrency(Math.max(0, Number(product.unitPrice) || 0));
-  const normalizedCategory = String(product.category || '').trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+  const normalizedCategory = String(product.category || '').trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const isCigarette = normalizedCategory === 'cigarros';
   const options: PublicProductSaleOption[] = [
     {
