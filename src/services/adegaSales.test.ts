@@ -248,7 +248,7 @@ function seedAdegaFixture() {
 
 test('Cigarros: carteira usa preço independente e mantém conversão de estoque', () => {
   const product: ProductRecord = {
-    id: 'cig-1', tenantId: 'tenant-adega', name: 'Cigarro Marca X',
+    id: 'cig-1', ownerId: 'tenant-adega', name: 'Cigarro Marca X',
     category: 'Cigarros', unitPrice: 2, countsAsXSalada: false, active: true,
     saleUnit: 'unidade', packageType: 'individual', unitsPerPackage: 1,
     createdAtMs: 0, updatedAtMs: 0,
@@ -268,7 +268,7 @@ test('Cigarros: carteira usa preço independente e mantém conversão de estoque
 
 test('Cigarros: não oferece carteira sem preço independente configurado', () => {
   const product: ProductRecord = {
-    id: 'cig-2', tenantId: 'tenant-adega', name: 'Cigarro Marca Y',
+    id: 'cig-2', ownerId: 'tenant-adega', name: 'Cigarro Marca Y',
     category: 'Cigarros', unitPrice: 2, countsAsXSalada: false, active: true,
     saleUnit: 'unidade', packageType: 'individual', unitsPerPackage: 1,
     createdAtMs: 0, updatedAtMs: 0,
