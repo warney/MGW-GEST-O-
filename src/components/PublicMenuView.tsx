@@ -1254,10 +1254,10 @@ export function PublicMenuView({
         a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'),
     );
 
-  const adegaCategoryOrder = useMemo<string[] | undefined>(() => {
-    if (!isAdega || activeStoreCategories.length === 0) return undefined;
-    return activeStoreCategories.map((c) => c.name);
-  }, [isAdega, activeStoreCategories]);
+  const adegaCategoryOrder =
+    isAdega && activeStoreCategories.length > 0
+      ? activeStoreCategories.map((c) => c.name)
+      : undefined;
 
   const categoryTabs: Array<{
     id: MenuCategoryFilter;
