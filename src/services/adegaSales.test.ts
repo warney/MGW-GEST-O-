@@ -269,7 +269,11 @@ test('Cigarros: carteira usa preço independente e mantém conversão de estoque
       lineKey: 'cigarette-line', kind: 'product', refId: product.id, quantity: 1,
       conversionSource: 'custom', packagingConversionId: conversion.id,
     }],
-    products: [product], combos: [], balances: [], packagingConversions: [conversion],
+    products: [product], combos: [], balances: [{
+      id: 'balance-cig-1', tenantId: 'tenant-adega', productId: product.id,
+      availableQty: 20, reservedQty: 0, minStockQty: 0, averageUnitCost: 0,
+      lastCostPrice: 0, allowNegativeStock: false, createdAtMs: 0, updatedAtMs: 0,
+    }], packagingConversions: [conversion],
   });
   assert.equal(plan.valid, true);
   assert.equal(plan.resolvedLines[0].unitPrice, 18);
