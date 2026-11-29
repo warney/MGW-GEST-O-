@@ -267,10 +267,10 @@ export function InventoryMovementModal({
                 id="inv-mov-modal-title"
                 className="text-base font-bold text-[#172033] truncate"
               >
-                {mode === 'in' ? 'Registrar Entrada de Estoque' : 'Registrar Saída / Perda / Ajuste'}
+                {mode === 'in' ? 'Adicionar ao estoque' : 'Retirar do estoque'}
               </h2>
               <p className="text-xs text-[#778094] truncate">
-                Operação atômica com gravação imutável no histórico
+                Informe a quantidade. O saldo será atualizado automaticamente.
               </p>
             </div>
           </div>
@@ -319,7 +319,7 @@ export function InventoryMovementModal({
               </select>
               {selectedProduct && (
                 <p className="mt-1 text-[11px] text-[#778094] tabular-nums">
-                  Saldo atual:{' '}
+                  Você tem agora:{' '}
                   <strong className="text-[#172033]">
                     {formatStockQty(availableQty, selectedProduct.saleUnit || 'un')}
                   </strong>{' '}
@@ -331,6 +331,16 @@ export function InventoryMovementModal({
               )}
             </div>
 
+            <div className="sm:col-span-2">
+              <details className="rounded-xl border border-[#E8EAF0] bg-white">
+                <summary className="cursor-pointer list-none px-4 py-3 flex items-center justify-between gap-3">
+                  <span>
+                    <span className="block text-sm font-semibold text-[#172033]">Mais detalhes (opcional)</span>
+                    <span className="block text-xs text-[#778094] mt-0.5">Motivo, custo, fornecedor e observações</span>
+                  </span>
+                  <span className="text-xs font-semibold text-[#8A6500]">Abrir</span>
+                </summary>
+                <div className="border-t border-[#E8EAF0] p-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-[#172033] mb-1.5">
                 Tipo de movimentação
@@ -357,7 +367,7 @@ export function InventoryMovementModal({
 
             <div>
               <label className="block text-xs font-semibold text-[#172033] mb-1.5">
-                Unidade / Embalagem
+                Vou informar em
               </label>
               <select
                 value={selectedOptionId}
@@ -374,17 +384,22 @@ export function InventoryMovementModal({
 
             <div>
               <label className="block text-xs font-semibold text-[#172033] mb-1.5">
-                Quantidade ({activeOption?.unitLabel || 'unidade'})
+                Quantidade
               </label>
-              <input
-                type="number"
-                step="0.001"
-                min="0.001"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                className="mgw-input tabular-nums"
-                required
-              />
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setQuantity(String(Math.max(0.001, (Number(quantity.replace(',', '.')) || 0) - 1)))} className="w-12 min-h-[48px] rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] text-xl font-semibold text-[#172033]" aria-label="Diminuir quantidade">−</button>
+                <input
+                  type="number"
+                  step="0.001"
+                  min="0.001"
+                  inputMode="decimal"
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                  className="mgw-input tabular-nums text-center text-lg font-bold"
+                  required
+                />
+                <button type="button" onClick={() => setQuantity(String((Number(quantity.replace(',', '.')) || 0) + 1))} className="w-12 min-h-[48px] rounded-xl border border-[#E8EAF0] bg-[#F8FAFC] text-xl font-semibold text-[#172033]" aria-label="Aumentar quantidade">+</button>
+              </div>
             </div>
 
             {mode === 'in' && (
@@ -455,6 +470,9 @@ export function InventoryMovementModal({
                 onChange={(e) => setNotes(e.target.value)}
                 className="mgw-input resize-none"
               />
+            </div>
+                </div>
+              </details>
             </div>
           </div>
 
