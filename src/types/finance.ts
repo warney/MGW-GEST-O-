@@ -1193,7 +1193,7 @@ export interface InventoryPackagingConversionRecord {
   packageLabel: string;
   packageType: ProductSaleUnit;
   factorToBase: number;
-  salePrice: number | null;
+  salePrice?: number | null;
   isDefaultPurchase: boolean;
   active: boolean;
   createdAtMs: number;
