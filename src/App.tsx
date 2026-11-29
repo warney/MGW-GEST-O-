@@ -2165,6 +2165,7 @@ export default function App() {
         isOpen={expenseModalOpen}
         editingExpense={editingExpense}
         establishmentName={settings.establishmentName}
+        businessSegment={activeSegment}
         onClose={() => {
           setExpenseModalOpen(false);
           setEditingExpense(null);
