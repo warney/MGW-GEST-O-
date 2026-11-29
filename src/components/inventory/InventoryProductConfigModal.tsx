@@ -331,7 +331,7 @@ export function InventoryProductConfigModal({
                       </p>
                       <p className="text-[#778094] tabular-nums">
                         1 {conv.packageType} = {conv.factorToBase} {baseUnit}
-                        {isCigarette && conv.salePrice !== null && <span className="ml-2 font-semibold text-[#16A36A]">· Venda: R$ {conv.salePrice.toFixed(2).replace('.', ',')}</span>}
+                        {isCigarette && conv.salePrice !== null && conv.salePrice !== undefined && <span className="ml-2 font-semibold text-[#16A36A]">· Venda: R$ {conv.salePrice.toFixed(2).replace('.', ',')}</span>}
                       </p>
                     </div>
                     <button
