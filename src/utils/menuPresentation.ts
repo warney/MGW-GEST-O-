@@ -571,11 +571,13 @@ const SALE_UNIT_TITLE_MAP: Record<string, string> = {
 export function buildPublicProductSaleOptions(
   product: Pick<
     PublicCatalogProduct,
-    'unitPrice' | 'saleUnit' | 'packageType' | 'unitsPerPackage' | 'packagingOptions'
+    'unitPrice' | 'category' | 'saleUnit' | 'packageType' | 'unitsPerPackage' | 'packagingOptions'
   >,
 ): PublicProductSaleOption[] {
   const baseUnitLabel = normalizeSaleUnit(product.saleUnit);
   const basePrice = roundCurrency(Math.max(0, Number(product.unitPrice) || 0));
+  const normalizedCategory = String(product.category || '').trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase();
+  const isCigarette = normalizedCategory === 'cigarros';
   const options: PublicProductSaleOption[] = [
     {
       key: 'base',
@@ -589,7 +591,7 @@ export function buildPublicProductSaleOptions(
   ];
 
   if (
-    product.packageType &&
+    !isCigarette && product.packageType &&
     product.packageType !== 'individual' &&
     typeof product.unitsPerPackage === 'number' &&
     Number.isFinite(product.unitsPerPackage) &&
@@ -610,7 +612,7 @@ export function buildPublicProductSaleOptions(
   }
 
   const customOpts = (product.packagingOptions || [])
-    .filter((opt) => opt && opt.active !== false && Number(opt.factorToBase) > 0 && opt.id)
+    .filter((opt) => opt && opt.active !== false && Number(opt.factorToBase) > 0 && opt.id && (!isCigarette || (opt.salePrice !== null && opt.salePrice !== undefined)))
     .slice()
     .sort((a, b) => a.factorToBase - b.factorToBase || a.packageLabel.localeCompare(b.packageLabel, 'pt-BR'));
 
@@ -623,7 +625,7 @@ export function buildPublicProductSaleOptions(
       unitLabel: opt.packageLabel,
       displayLabel: opt.packageLabel,
       factorToBase: factor,
-      unitPrice: roundCurrency(basePrice * factor),
+      unitPrice: isCigarette ? roundCurrency(Math.max(0, Number(opt.salePrice) || 0)) : roundCurrency(basePrice * factor),
     });
   }
 
