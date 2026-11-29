@@ -2669,7 +2669,7 @@ export function PublicMenuView({
                               loading="lazy"
                               referrerPolicy="no-referrer"
                               onError={() => markImageBroken(combo.imageUrl)}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                              className={`w-full h-full ${isAdega ? 'object-contain p-2 sm:p-3' : 'object-cover group-hover:scale-105'} transition-transform duration-200`}
                             />
                           ) : (
                             <>
@@ -3405,7 +3405,7 @@ export function PublicMenuView({
                     )
                   }
                   className={`w-full h-full ${
-                    isAdega && inspectItem.kind === 'product'
+                    isAdega && (inspectItem.kind === 'product' || inspectItem.kind === 'combo')
                       ? 'object-contain p-3'
                       : 'object-cover'
                   }`}
