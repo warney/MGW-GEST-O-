@@ -179,6 +179,8 @@ export function ProductsCombosManager({
   const [prodPackageType, setProdPackageType] =
     useState<ProductPackageType>('individual');
   const [prodUnitsPerPackage, setProdUnitsPerPackage] = useState('1');
+  const [cigarettePackagePrice, setCigarettePackagePrice] = useState('');
+  const [cigaretteUnitsPerPackage, setCigaretteUnitsPerPackage] = useState('20');
   const [uploadingProdImage, setUploadingProdImage] = useState(false);
   const [selectedAddonGroupIds, setSelectedAddonGroupIds] = useState<string[]>(
     [],
@@ -479,6 +481,8 @@ export function ProductsCombosManager({
     setProdSaleUnit('unidade');
     setProdPackageType('individual');
     setProdUnitsPerPackage('1');
+    setCigarettePackagePrice('');
+    setCigaretteUnitsPerPackage('20');
     setSelectedAddonGroupIds([]);
     setProductModalError(null);
     setProductFormOpen(true);
@@ -515,6 +519,11 @@ export function ProductsCombosManager({
         ? String(p.unitsPerPackage)
         : '1',
     );
+    const cigarettePackage = packagingConversions.find((conversion) =>
+      conversion.productId === p.id && conversion.packageLabel.trim().toLocaleLowerCase('pt-BR') === 'carteira' && conversion.active,
+    );
+    setCigarettePackagePrice(cigarettePackage?.salePrice != null ? String(cigarettePackage.salePrice) : '');
+    setCigaretteUnitsPerPackage(cigarettePackage ? String(cigarettePackage.factorToBase) : '20');
     setProductModalError(null);
 
     const prelinked = addonGroups
@@ -606,6 +615,18 @@ export function ProductsCombosManager({
         : legacyOverrides;
     }
 
+    const isCigaretteProduct = isAdega && prodCategory.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase() === 'cigarros';
+    const parsedCigarettePackagePrice = Number(String(cigarettePackagePrice).replace(',', '.'));
+    const parsedCigaretteUnits = Number(cigaretteUnitsPerPackage);
+    if (isCigaretteProduct && (!Number.isFinite(parsedCigarettePackagePrice) || parsedCigarettePackagePrice <= 0)) {
+      setProductModalError('Informe o preço de venda da carteira.');
+      return;
+    }
+    if (isCigaretteProduct && (!Number.isInteger(parsedCigaretteUnits) || parsedCigaretteUnits < 1 || parsedCigaretteUnits > 1000)) {
+      setProductModalError('Informe quantos cigarros vêm na carteira (de 1 a 1.000).');
+      return;
+    }
+
     const previousSavedPath = editingProduct?.imagePath || '';
     setSavingProduct(true);
     try {
@@ -622,6 +643,33 @@ export function ProductsCombosManager({
           preferredId: draftProductId || undefined,
         });
         showNotice('Produto cadastrado com sucesso.');
+      }
+
+      if (isCigaretteProduct && workspaceId) {
+        const supabase = getSupabaseClient();
+        const { data: existingPackage, error: findPackageError } = await supabase
+          .from('inventory_packaging_conversions')
+          .select('id')
+          .eq('tenant_id', workspaceId)
+          .eq('product_id', savedProductId)
+          .ilike('package_label', 'Carteira')
+          .maybeSingle();
+        if (findPackageError) throw findPackageError;
+
+        const packagePayload = {
+          tenant_id: workspaceId,
+          product_id: savedProductId,
+          package_label: 'Carteira',
+          package_type: 'pacote',
+          factor_to_base: parsedCigaretteUnits,
+          sale_price: Math.round(parsedCigarettePackagePrice * 100) / 100,
+          is_default_purchase: false,
+          active: true,
+        };
+        const { error: savePackageError } = existingPackage?.id
+          ? await supabase.from('inventory_packaging_conversions').update(packagePayload).eq('id', existingPackage.id).eq('tenant_id', workspaceId)
+          : await supabase.from('inventory_packaging_conversions').insert(packagePayload);
+        if (savePackageError) throw savePackageError;
       }
 
       if (workspaceId) {
@@ -2786,6 +2834,10 @@ export function ProductsCombosManager({
         onProdPackageTypeChange={setProdPackageType}
         prodUnitsPerPackage={prodUnitsPerPackage}
         onProdUnitsPerPackageChange={setProdUnitsPerPackage}
+        cigarettePackagePrice={cigarettePackagePrice}
+        onCigarettePackagePriceChange={setCigarettePackagePrice}
+        cigaretteUnitsPerPackage={cigaretteUnitsPerPackage}
+        onCigaretteUnitsPerPackageChange={setCigaretteUnitsPerPackage}
       />
 
       {isAdega ? (
