@@ -26,8 +26,7 @@ import {
 
 test('Cardápio: Cigarros exibe unidade e carteira com preços independentes', () => {
   const options = buildPublicProductSaleOptions({
-    id: 'cig-menu', name: 'Cigarro Marca X', category: 'Cigarros',
-    unitPrice: 2, countsAsXSalada: false, saleUnit: 'unidade',
+    category: 'Cigarros', unitPrice: 2, saleUnit: 'unidade',
     packageType: 'individual', unitsPerPackage: 1,
     packagingOptions: [{
       id: 'pack-menu', packageLabel: 'Carteira', packageType: 'pacote',
@@ -42,8 +41,7 @@ test('Cardápio: Cigarros exibe unidade e carteira com preços independentes', (
 
 test('Cardápio: Lanchonete mantém preço calculado da embalagem', () => {
   const options = buildPublicProductSaleOptions({
-    id: 'drink-menu', name: 'Refrigerante', category: 'Bebida',
-    unitPrice: 5, countsAsXSalada: false, saleUnit: 'unidade',
+    category: 'Bebida', unitPrice: 5, saleUnit: 'unidade',
     packageType: 'individual', unitsPerPackage: 1,
     packagingOptions: [{
       id: 'case-menu', packageLabel: 'Caixa', packageType: 'caixa',
