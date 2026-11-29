@@ -36,6 +36,7 @@ import {
   computeRemainingPurchaseItemQuantities,
   filterInventoryMovements,
   formatStockQty,
+  createInventoryIdempotencyKey,
   MOVEMENT_TYPE_LABELS,
   PURCHASE_STATUS_LABELS,
   STOCK_STATUS_LABELS,
@@ -1185,6 +1186,24 @@ export function InventoryView({
         }
         conversions={inventory.packagingConversions}
         onClose={() => setConfigProduct(null)}
+        onSetCurrentQuantity={async (productId, targetQty) => {
+          const currentQty = inventory.balances.find((b) => b.productId === productId)?.availableQty ?? 0;
+          const difference = Math.round((targetQty - currentQty) * 1000) / 1000;
+          if (difference === 0) return;
+          const product = products.find((p) => p.id === productId);
+          if (!product) throw new Error('Produto não encontrado.');
+          await onRecordMovement({
+            productId,
+            movementType: difference > 0 ? 'adjustment_in' : 'adjustment_out',
+            inputQuantity: Math.abs(difference),
+            inputUnit: product.saleUnit || 'unidade',
+            conversionFactor: 1,
+            totalCost: null,
+            reason: 'Contagem física: atualização da quantidade disponível',
+            notes: 'Quantidade informada pelo proprietário na configuração simplificada do estoque.',
+            idempotencyKey: createInventoryIdempotencyKey('stockcount'),
+          });
+        }}
         onSaveConfig={onSaveProductConfig}
         onSaveConversion={onSavePackagingConversion}
         onDeleteConversion={onDeletePackagingConversion}
