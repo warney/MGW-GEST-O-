@@ -48,7 +48,9 @@ export function InventoryProductConfigModal({
   onSaveConversion,
   onDeleteConversion,
 }: InventoryProductConfigModalProps) {
-  const [currentQuantity, setCurrentQuantity] = useState('0');\n  const [savingQuantity, setSavingQuantity] = useState(false);\n  const [minStockQty, setMinStockQty] = useState('0');
+  const [currentQuantity, setCurrentQuantity] = useState('0');
+  const [savingQuantity, setSavingQuantity] = useState(false);
+  const [minStockQty, setMinStockQty] = useState('0');
   const [allowNegative, setAllowNegative] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -61,7 +63,8 @@ export function InventoryProductConfigModal({
 
   useEffect(() => {
     if (!isOpen || !product) return;
-    setCurrentQuantity(String(balance?.availableQty ?? 0));\n    setMinStockQty(String(balance?.minStockQty ?? 0));
+    setCurrentQuantity(String(balance?.availableQty ?? 0));
+    setMinStockQty(String(balance?.minStockQty ?? 0));
     setAllowNegative(Boolean(balance?.allowNegativeStock));
     setNewLabel('');
     setNewType('caixa');
