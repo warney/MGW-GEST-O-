@@ -7,7 +7,7 @@ import type {
   ProductRecord,
   ProductSaleUnit,
 } from '../../types/finance';
-import { createInventoryIdempotencyKey, formatStockQty } from '../../utils/inventory';
+import { formatStockQty } from '../../utils/inventory';
 
 interface InventoryProductConfigModalProps {
   isOpen: boolean;
@@ -15,6 +15,7 @@ interface InventoryProductConfigModalProps {
   balance: InventoryBalanceRecord | null;
   conversions: InventoryPackagingConversionRecord[];
   onClose: () => void;
+  onSetCurrentQuantity: (productId: string, quantity: number) => Promise<void>;
   onSaveConfig: (
     productId: string,
     minStockQty: number,
@@ -42,6 +43,7 @@ export function InventoryProductConfigModal({
   balance,
   conversions,
   onClose,
+  onSetCurrentQuantity,
   onSaveConfig,
   onSaveConversion,
   onDeleteConversion,
