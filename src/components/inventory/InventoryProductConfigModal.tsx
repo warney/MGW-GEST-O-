@@ -7,7 +7,7 @@ import type {
   ProductRecord,
   ProductSaleUnit,
 } from '../../types/finance';
-import { formatStockQty } from '../../utils/inventory';
+import { buildProductConversionOptions, formatStockQty } from '../../utils/inventory';
 
 interface InventoryProductConfigModalProps {
   isOpen: boolean;
@@ -49,6 +49,7 @@ export function InventoryProductConfigModal({
   onDeleteConversion,
 }: InventoryProductConfigModalProps) {
   const [currentQuantity, setCurrentQuantity] = useState('0');
+  const [quantityUnitId, setQuantityUnitId] = useState('');
   const [savingQuantity, setSavingQuantity] = useState(false);
   const [minStockQty, setMinStockQty] = useState('0');
   const [allowNegative, setAllowNegative] = useState(false);
@@ -64,6 +65,7 @@ export function InventoryProductConfigModal({
   useEffect(() => {
     if (!isOpen || !product) return;
     setCurrentQuantity(String(balance?.availableQty ?? 0));
+    setQuantityUnitId(`base_${product.id}`);
     setMinStockQty(String(balance?.minStockQty ?? 0));
     setAllowNegative(Boolean(balance?.allowNegativeStock));
     setNewLabel('');
@@ -77,6 +79,8 @@ export function InventoryProductConfigModal({
 
   const productConversions = conversions.filter((c) => c.productId === product.id);
   const baseUnit = product.saleUnit || 'unidade';
+  const quantityOptions = buildProductConversionOptions(product, conversions);
+  const selectedQuantityOption = quantityOptions.find((option) => option.id === quantityUnitId) || quantityOptions[0];
 
   async function handleSaveProductSettings(e: FormEvent) {
     e.preventDefault();
@@ -180,8 +184,9 @@ export function InventoryProductConfigModal({
             onSubmit={async (e) => {
               e.preventDefault();
               if (!product) return;
-              const target = Number(currentQuantity.replace(',', '.'));
-              if (!Number.isFinite(target) || target < 0) {
+              const enteredQuantity = Number(currentQuantity.replace(',', '.'));
+              const target = Math.round(enteredQuantity * (selectedQuantityOption?.factorToBase || 1) * 1000) / 1000;
+              if (!Number.isFinite(enteredQuantity) || enteredQuantity < 0) {
                 setError('Informe uma quantidade válida, igual ou maior que zero.');
                 return;
               }
@@ -202,20 +207,42 @@ export function InventoryProductConfigModal({
               <p className="text-xs text-[#778094] mt-1">Informe o total que existe fisicamente na adega. Não precisa calcular entradas ou saídas.</p>
             </div>
             <label className="block text-xs font-semibold text-[#172033]">
-              Quantidade atual ({baseUnit})
-              <input
-                type="number"
-                step="0.001"
-                min="0"
-                inputMode="decimal"
-                value={currentQuantity}
-                onChange={(e) => setCurrentQuantity(e.target.value)}
-                className="mgw-input mt-1.5 text-xl font-bold tabular-nums"
-              />
+              Quantidade atual
+              <div className="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_180px] gap-2 mt-1.5">
+                <input
+                  type="number"
+                  step="0.001"
+                  min="0"
+                  inputMode="decimal"
+                  value={currentQuantity}
+                  onChange={(e) => setCurrentQuantity(e.target.value)}
+                  className="mgw-input text-xl font-bold tabular-nums"
+                />
+                <select
+                  value={selectedQuantityOption?.id || ''}
+                  onChange={(e) => {
+                    const next = quantityOptions.find((option) => option.id === e.target.value);
+                    if (!next) return;
+                    const baseQty = balance?.availableQty ?? 0;
+                    const converted = next.factorToBase > 0 ? baseQty / next.factorToBase : baseQty;
+                    setQuantityUnitId(next.id);
+                    setCurrentQuantity(String(Number(converted.toFixed(3))));
+                  }}
+                  className="mgw-input"
+                  aria-label="Unidade da quantidade atual"
+                >
+                  {quantityOptions.map((option) => (
+                    <option key={option.id} value={option.id}>{option.label}</option>
+                  ))}
+                </select>
+              </div>
+              <p className="text-[11px] text-[#778094] mt-1">
+                Equivalente no estoque: {formatStockQty((Number(currentQuantity.replace(',', '.')) || 0) * (selectedQuantityOption?.factorToBase || 1), baseUnit)}
+              </p>
             </label>
             <div className="flex items-center justify-between gap-3">
               <p className="text-[11px] text-[#778094]">Saldo registrado: {formatStockQty(balance?.availableQty ?? 0, baseUnit)}</p>
-              <button type="submit" disabled={savingQuantity || Number(currentQuantity.replace(',', '.')) === (balance?.availableQty ?? 0)} className="mgw-btn-primary min-h-[42px] px-4 cursor-pointer disabled:opacity-50">
+              <button type="submit" disabled={savingQuantity || Math.round((Number(currentQuantity.replace(',', '.')) || 0) * (selectedQuantityOption?.factorToBase || 1) * 1000) / 1000 === (balance?.availableQty ?? 0)} className="mgw-btn-primary min-h-[42px] px-4 cursor-pointer disabled:opacity-50">
                 {savingQuantity ? 'Salvando...' : 'Salvar quantidade'}
               </button>
             </div>
