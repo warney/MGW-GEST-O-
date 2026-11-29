@@ -175,7 +175,7 @@ export function ProductFormModal({
   if (!open || typeof document === 'undefined') return null;
 
   const isAdega = businessSegment === 'adega';
-  const isCigaretteCategory = isAdega && prodCategory.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase() === 'cigarros';
+  const isCigaretteCategory = isAdega && prodCategory.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase() === 'cigarros';
 
   const categoryOptions = selectableCategories.some(
     (c) => c.toLowerCase() === prodCategory.trim().toLowerCase(),
@@ -298,6 +298,7 @@ export function ProductFormModal({
                       {categoryOptions.map((c) => <option key={c} value={c}>{c}</option>)}
                     </select>
                   </div>
+                  {!isCigaretteCategory && (
                   <div>
                     <label htmlFor="prod-price" className="block text-sm font-semibold text-[#172033] mb-1.5">
                       Preço de venda (R$) *
@@ -315,6 +316,7 @@ export function ProductFormModal({
                       className="w-full min-h-[48px] px-3.5 rounded-xl bg-white border border-[#D9DEE8] focus:border-[#F5B900] focus:outline-none text-base text-[#172033] font-mono tabular-nums"
                     />
                   </div>
+                  )}
                 </div>
 
                 <div>
