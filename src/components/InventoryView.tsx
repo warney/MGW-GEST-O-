@@ -612,7 +612,7 @@ export function InventoryView({
               Nenhum produto encontrado com os filtros aplicados.
             </div>
           ) : (
-            <div className="mgw-card overflow-hidden">
+            <div className="hidden md:block mgw-card overflow-hidden">
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
@@ -720,6 +720,45 @@ export function InventoryView({
               </div>
             </div>
           )}
+            <div className="md:hidden space-y-3">
+              {filteredBalanceRows.map((row) => {
+                const baseUnit = row.product.saleUnit || 'un';
+                return (
+                  <article key={row.product.id} className="mgw-card p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="font-bold text-sm text-[#172033] break-words">{row.product.name}</h3>
+                        <p className="text-xs text-[#778094] mt-1">
+                          {[row.product.category, row.product.volumeValue && row.product.volumeUnit ? `${row.product.volumeValue} ${row.product.volumeUnit}` : null].filter(Boolean).join(' · ')}
+                        </p>
+                      </div>
+                      <span className={`text-xs font-semibold shrink-0 ${getStockStatusTextClass(row.status)}`}>
+                        {STOCK_STATUS_LABELS[row.status]}
+                      </span>
+                    </div>
+                    <div className="rounded-xl bg-[#F5F6FA] p-3">
+                      <p className="text-[11px] text-[#778094]">Quantidade disponível</p>
+                      <p className="text-2xl font-extrabold text-[#172033] tabular-nums mt-0.5">
+                        {formatStockQty(row.availableQty, baseUnit)}
+                      </p>
+                      {row.reservedQty > 0 && <p className="text-[11px] text-[#778094] mt-1">Reservado: {formatStockQty(row.reservedQty, baseUnit)}</p>}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div><p className="text-[#778094]">Valor em estoque</p><p className="font-semibold text-[#172033] mt-0.5">{formatCurrencyBRL(row.estimatedTotalValue)}</p></div>
+                      <div><p className="text-[#778094]">Estoque mínimo</p><p className="font-semibold text-[#172033] mt-0.5">{formatStockQty(row.minStockQty, baseUnit)}</p></div>
+                    </div>
+                    {canWrite && <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button type="button" onClick={() => setMovementModal({ open: true, mode: 'in', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#BBE8D3] bg-[#ECFDF5] text-[#138653] font-bold text-sm cursor-pointer">+ Adicionar</button>
+                      <button type="button" onClick={() => setMovementModal({ open: true, mode: 'out', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#D14E55] font-bold text-sm cursor-pointer">− Retirar</button>
+                    </div>}
+                    <div className="flex items-center justify-between border-t border-[#E8EAF0] pt-2">
+                      <span className="text-[11px] text-[#778094]">Custo médio: {formatCurrencyBRL(row.averageUnitCost)}</span>
+                      {canWrite && <button type="button" onClick={() => setConfigProduct(row.product)} className="text-xs font-semibold text-[#8A6500] underline cursor-pointer">Configurar estoque</button>}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
         </div>
       )}
 
