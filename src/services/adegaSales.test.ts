@@ -246,6 +246,44 @@ function seedAdegaFixture() {
   };
 }
 
+test('Cigarros: carteira usa preço independente e mantém conversão de estoque', () => {
+  const product: ProductRecord = {
+    id: 'cig-1', tenantId: 'tenant-adega', name: 'Cigarro Marca X',
+    category: 'Cigarros', unitPrice: 2, countsAsXSalada: false, active: true,
+    saleUnit: 'unidade', packageType: 'individual', unitsPerPackage: 1,
+    createdAtMs: 0, updatedAtMs: 0,
+  };
+  const conversion: InventoryPackagingConversionRecord = {
+    id: 'pack-1', tenantId: 'tenant-adega', productId: 'cig-1',
+    packageLabel: 'Carteira', packageType: 'pacote', factorToBase: 20,
+    salePrice: 18, isDefaultPurchase: false, active: true,
+    createdAtMs: 0, updatedAtMs: 0,
+  };
+  const options = buildAdegaProductSaleOptions(product, [conversion]);
+  assert.equal(options.length, 2);
+  assert.equal(options.find((option) => option.source === 'base')?.unitSalePrice, 2);
+  assert.equal(options.find((option) => option.source === 'custom')?.unitSalePrice, 18);
+  assert.equal(options.find((option) => option.source === 'custom')?.factorToBase, 20);
+});
+
+test('Cigarros: não oferece carteira sem preço independente configurado', () => {
+  const product: ProductRecord = {
+    id: 'cig-2', tenantId: 'tenant-adega', name: 'Cigarro Marca Y',
+    category: 'Cigarros', unitPrice: 2, countsAsXSalada: false, active: true,
+    saleUnit: 'unidade', packageType: 'individual', unitsPerPackage: 1,
+    createdAtMs: 0, updatedAtMs: 0,
+  };
+  const conversion: InventoryPackagingConversionRecord = {
+    id: 'pack-2', tenantId: 'tenant-adega', productId: 'cig-2',
+    packageLabel: 'Carteira', packageType: 'pacote', factorToBase: 20,
+    salePrice: null, isDefaultPurchase: false, active: true,
+    createdAtMs: 0, updatedAtMs: 0,
+  };
+  const options = buildAdegaProductSaleOptions(product, [conversion]);
+  assert.equal(options.length, 1);
+  assert.equal(options[0].unitSalePrice, 2);
+});
+
 // ==================== CENÁRIOS 1, 2 & 3 — SEGMENTAÇÃO, UNIDADES E EMBALAGENS ====================
 
 test('Cenário 1, 2 e 3: Lanchonete preservada; Adega vende por unidade e embalagem com conversão exata', async () => {
