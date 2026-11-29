@@ -83,7 +83,7 @@ export function buildAdegaProductSaleOptions(
   product: ProductRecord,
   packagingConversions: InventoryPackagingConversionRecord[],
 ): AdegaProductSaleOption[] {
-  const isCigarette = product.category.trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() === 'cigarros';
+  const isCigarette = product.category.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === 'cigarros';
   return buildProductConversionOptions(product, packagingConversions)
     .filter((opt) => !isCigarette || opt.source !== 'product_package')
     .filter((opt) => {
