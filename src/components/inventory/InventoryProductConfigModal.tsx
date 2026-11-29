@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { PackagePlus, Settings2, Trash2, X } from 'lucide-react';
+import { PackagePlus, Pencil, Settings2, Trash2, X } from 'lucide-react';
 import type {
   InventoryBalanceRecord,
   InventoryPackagingConversionInput,
@@ -59,6 +59,8 @@ export function InventoryProductConfigModal({
   const [newType, setNewType] = useState<ProductSaleUnit>('caixa');
   const [newFactor, setNewFactor] = useState('12');
   const [newDefaultPurchase, setNewDefaultPurchase] = useState(true);
+  const [newSalePrice, setNewSalePrice] = useState('');
+  const [editingConversionId, setEditingConversionId] = useState<string | undefined>();
   const [savingConv, setSavingConv] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,6 +74,8 @@ export function InventoryProductConfigModal({
     setNewType('caixa');
     setNewFactor('12');
     setNewDefaultPurchase(true);
+    setNewSalePrice('');
+    setEditingConversionId(undefined);
     setError(null);
   }, [isOpen, product, balance]);
 
@@ -79,6 +83,7 @@ export function InventoryProductConfigModal({
 
   const productConversions = conversions.filter((c) => c.productId === product.id);
   const baseUnit = product.saleUnit || 'unidade';
+  const isCigarette = product.category.trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() === 'cigarros';
   const quantityOptions = buildProductConversionOptions(product, conversions);
   const selectedQuantityOption = quantityOptions.find((option) => option.id === quantityUnitId) || quantityOptions[0];
 
@@ -114,6 +119,11 @@ export function InventoryProductConfigModal({
       setError('Fator de conversão deve ser maior que zero.');
       return;
     }
+    const parsedSalePrice = newSalePrice.trim() ? Number(newSalePrice.replace(',', '.')) : null;
+    if (isCigarette && (parsedSalePrice === null || !Number.isFinite(parsedSalePrice) || parsedSalePrice < 0)) {
+      setError('Informe o preço de venda da carteira.');
+      return;
+    }
     setSavingConv(true);
     setError(null);
     try {
@@ -122,11 +132,14 @@ export function InventoryProductConfigModal({
         packageLabel: newLabel.trim(),
         packageType: newType,
         factorToBase: factor,
+        salePrice: isCigarette ? parsedSalePrice : null,
         isDefaultPurchase: newDefaultPurchase,
         active: true,
-      });
+      }, editingConversionId);
       setNewLabel('');
       setNewFactor('12');
+      setNewSalePrice('');
+      setEditingConversionId(undefined);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao salvar embalagem.');
     } finally {
@@ -318,8 +331,24 @@ export function InventoryProductConfigModal({
                       </p>
                       <p className="text-[#778094] tabular-nums">
                         1 {conv.packageType} = {conv.factorToBase} {baseUnit}
+                        {isCigarette && conv.salePrice !== null && <span className="ml-2 font-semibold text-[#16A36A]">· Venda: R$ {conv.salePrice.toFixed(2).replace('.', ',')}</span>}
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingConversionId(conv.id);
+                        setNewLabel(conv.packageLabel);
+                        setNewType(conv.packageType);
+                        setNewFactor(String(conv.factorToBase));
+                        setNewDefaultPurchase(conv.isDefaultPurchase);
+                        setNewSalePrice(conv.salePrice === null ? '' : String(conv.salePrice));
+                      }}
+                      className="w-8 h-8 rounded-lg border border-[#E8EAF0] text-[#778094] hover:text-[#172033] flex items-center justify-center cursor-pointer shrink-0"
+                      aria-label={`Editar ${conv.packageLabel}`}
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => void onDeleteConversion(conv.id)}
@@ -341,7 +370,7 @@ export function InventoryProductConfigModal({
                 <PackagePlus className="w-3.5 h-3.5 text-[#B38300]" />
                 Adicionar nova conversão de embalagem
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className={`grid grid-cols-1 ${isCigarette ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2.5`}>
                 <input
                   type="text"
                   maxLength={60}
@@ -370,6 +399,7 @@ export function InventoryProductConfigModal({
                   onChange={(e) => setNewFactor(e.target.value)}
                   className="mgw-input tabular-nums"
                 />
+                {isCigarette && <input type="number" min="0" step="0.01" inputMode="decimal" placeholder="Preço da carteira (R$)" value={newSalePrice} onChange={(e) => setNewSalePrice(e.target.value)} className="mgw-input tabular-nums" required />}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="flex items-center gap-2 text-xs text-[#172033] cursor-pointer">
@@ -385,7 +415,7 @@ export function InventoryProductConfigModal({
                   disabled={savingConv}
                   className="mgw-btn-secondary min-h-[38px] px-3.5 text-xs cursor-pointer disabled:opacity-50"
                 >
-                  {savingConv ? 'Adicionando...' : 'Adicionar Conversão'}
+                  {savingConv ? 'Salvando...' : editingConversionId ? 'Salvar alterações' : 'Adicionar Conversão'}
                 </button>
               </div>
             </form>
