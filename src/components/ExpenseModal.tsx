@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import {
+  ADEGA_EXPENSE_CATEGORIES,
   EXPENSE_CATEGORIES,
   type ExpenseCategory,
   type ExpenseInput,
@@ -11,11 +12,13 @@ import {
   type PaymentMethod,
 } from '../types/finance';
 import { getLocalTodayDate } from '../utils/finance';
+import type { BusinessSegment } from '../types/segments';
 
 interface ExpenseModalProps {
   isOpen: boolean;
   editingExpense: ExpenseRecord | null;
   establishmentName?: string;
+  businessSegment?: BusinessSegment;
   onClose: () => void;
   onSubmit: (input: ExpenseInput, editingId?: string) => Promise<void>;
 }
@@ -24,6 +27,7 @@ export function ExpenseModal({
   isOpen,
   editingExpense,
   establishmentName = 'MGW Lanches',
+  businessSegment = 'lanchonete',
   onClose,
   onSubmit,
 }: ExpenseModalProps) {
@@ -34,6 +38,12 @@ export function ExpenseModal({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const expenseCategories: readonly ExpenseCategory[] =
+    businessSegment === 'adega' ? ADEGA_EXPENSE_CATEGORIES : EXPENSE_CATEGORIES;
+  const availableExpenseCategories =
+    editingExpense && !expenseCategories.includes(editingExpense.category)
+      ? [...expenseCategories, editingExpense.category]
+      : expenseCategories;
   const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
@@ -48,14 +58,14 @@ export function ExpenseModal({
     } else {
       setDescription('');
       setAmount('');
-      setCategory('Ingredientes');
+      setCategory(expenseCategories[0]);
       setDate(getLocalTodayDate());
       setPaymentMethod('Pix');
       setNote('');
     }
     setError(null);
     setIsSaving(false);
-  }, [isOpen, editingExpense]);
+  }, [isOpen, editingExpense, businessSegment]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -231,7 +241,7 @@ export function ExpenseModal({
                 onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
                 className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] focus:border-[#EAB308] focus:outline-none text-sm text-[#111827]"
               >
-                {EXPENSE_CATEGORIES.map((cat) => (
+                {availableExpenseCategories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
