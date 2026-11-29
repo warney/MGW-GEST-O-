@@ -6,6 +6,7 @@ import { PublicMenuView } from '../components/PublicMenuView';
 import type { PublicDigitalMenuPayload } from '../types/finance';
 import {
   buildCartStorageKey,
+  buildPublicProductSaleOptions,
   computeCashChangeAmount,
   computeMenuCategoryCounts,
   formatCategorySectionTitle,
@@ -22,6 +23,35 @@ import {
   shouldShowComboComposition,
   splitComboTitleHighlight,
 } from './menuPresentation';
+
+test('Cardápio: Cigarros exibe unidade e carteira com preços independentes', () => {
+  const options = buildPublicProductSaleOptions({
+    id: 'cig-menu', name: 'Cigarro Marca X', category: 'Cigarros',
+    unitPrice: 2, countsAsXSalada: false, saleUnit: 'unidade',
+    packageType: 'individual', unitsPerPackage: 1,
+    packagingOptions: [{
+      id: 'pack-menu', packageLabel: 'Carteira', packageType: 'pacote',
+      factorToBase: 20, salePrice: 18, active: true,
+    }],
+  });
+  assert.equal(options.length, 2);
+  assert.equal(options[0].unitPrice, 2);
+  assert.equal(options[1].unitPrice, 18);
+  assert.equal(options[1].factorToBase, 20);
+});
+
+test('Cardápio: Lanchonete mantém preço calculado da embalagem', () => {
+  const options = buildPublicProductSaleOptions({
+    id: 'drink-menu', name: 'Refrigerante', category: 'Bebida',
+    unitPrice: 5, countsAsXSalada: false, saleUnit: 'unidade',
+    packageType: 'individual', unitsPerPackage: 1,
+    packagingOptions: [{
+      id: 'case-menu', packageLabel: 'Caixa', packageType: 'caixa',
+      factorToBase: 12, salePrice: 40, active: true,
+    }],
+  });
+  assert.equal(options[1].unitPrice, 60);
+});
 
 test('getStoreMonogram extracts dynamic initial with safe fallback', () => {
   assert.equal(getStoreMonogram('MGW Burger'), 'M');
