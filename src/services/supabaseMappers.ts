@@ -1755,6 +1755,7 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
                     ? String(opt.packageType ?? opt.package_type)
                     : 'caixa') as ProductSaleUnit,
                   factorToBase: Math.max(0.001, Math.round((Number(opt.factorToBase ?? opt.factor_to_base) || 1) * 1000) / 1000),
+                  salePrice: opt.salePrice === null || opt.salePrice === undefined ? null : roundCurrency(Math.max(0, Number(opt.salePrice) || 0)),
                   active: opt.active !== false,
                 }))
                 .filter((opt) => opt.id && opt.packageLabel && opt.active);
@@ -2534,6 +2535,7 @@ export interface SupabaseInventoryPackagingConversionRow {
   package_label: string;
   package_type: string;
   factor_to_base: number | string;
+  sale_price?: number | string | null;
   is_default_purchase: boolean;
   active: boolean;
   created_at: string;
@@ -2733,6 +2735,7 @@ export function mapInventoryPackagingConversionRow(
     packageLabel: String(row.package_label || ''),
     packageType: normalizeSaleUnit(row.package_type),
     factorToBase: Math.max(0.001, roundQtyMapper(row.factor_to_base)),
+    salePrice: row.sale_price === null || row.sale_price === undefined ? null : roundCurrency(Math.max(0, Number(row.sale_price) || 0)),
     isDefaultPurchase: Boolean(row.is_default_purchase),
     active: Boolean(row.active),
     createdAtMs: isoTimestampToMs(row.created_at),
@@ -2747,6 +2750,7 @@ export function buildInventoryPackagingConversionPayloadForSupabase(
   package_label: string;
   package_type: ProductSaleUnit;
   factor_to_base: number;
+  sale_price: number | null;
   is_default_purchase: boolean;
   active: boolean;
 } {
@@ -2763,6 +2767,7 @@ export function buildInventoryPackagingConversionPayloadForSupabase(
     package_label: label,
     package_type: normalizeSaleUnit(input.packageType),
     factor_to_base: factor,
+    sale_price: input.salePrice === null || input.salePrice === undefined ? null : roundCurrency(Math.max(0, Number(input.salePrice) || 0)),
     is_default_purchase: Boolean(input.isDefaultPurchase),
     active: input.active !== false,
   };

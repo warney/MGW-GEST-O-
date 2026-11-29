@@ -231,6 +231,7 @@ export interface PublicCatalogPackagingOption {
   packageLabel: string;
   packageType: ProductSaleUnit;
   factorToBase: number;
+  salePrice?: number | null;
   active: boolean;
 }
 
@@ -1192,6 +1193,7 @@ export interface InventoryPackagingConversionRecord {
   packageLabel: string;
   packageType: ProductSaleUnit;
   factorToBase: number;
+  salePrice?: number | null;
   isDefaultPurchase: boolean;
   active: boolean;
   createdAtMs: number;
@@ -1203,6 +1205,7 @@ export interface InventoryPackagingConversionInput {
   packageLabel: string;
   packageType: ProductSaleUnit;
   factorToBase: number;
+  salePrice?: number | null;
   isDefaultPurchase?: boolean;
   active?: boolean;
 }
