@@ -7,7 +7,7 @@ import type {
   ProductRecord,
   ProductSaleUnit,
 } from '../../types/finance';
-import { formatStockQty } from '../../utils/inventory';
+import { createInventoryIdempotencyKey, formatStockQty } from '../../utils/inventory';
 
 interface InventoryProductConfigModalProps {
   isOpen: boolean;
@@ -46,7 +46,7 @@ export function InventoryProductConfigModal({
   onSaveConversion,
   onDeleteConversion,
 }: InventoryProductConfigModalProps) {
-  const [minStockQty, setMinStockQty] = useState('0');
+  const [currentQuantity, setCurrentQuantity] = useState('0');\n  const [savingQuantity, setSavingQuantity] = useState(false);\n  const [minStockQty, setMinStockQty] = useState('0');
   const [allowNegative, setAllowNegative] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -59,7 +59,7 @@ export function InventoryProductConfigModal({
 
   useEffect(() => {
     if (!isOpen || !product) return;
-    setMinStockQty(String(balance?.minStockQty ?? 0));
+    setCurrentQuantity(String(balance?.availableQty ?? 0));\n    setMinStockQty(String(balance?.minStockQty ?? 0));
     setAllowNegative(Boolean(balance?.allowNegativeStock));
     setNewLabel('');
     setNewType('caixa');
@@ -171,6 +171,56 @@ export function InventoryProductConfigModal({
             </div>
           )}
 
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!product) return;
+              const target = Number(currentQuantity.replace(',', '.'));
+              if (!Number.isFinite(target) || target < 0) {
+                setError('Informe uma quantidade válida, igual ou maior que zero.');
+                return;
+              }
+              setSavingQuantity(true);
+              setError(null);
+              try {
+                await onSetCurrentQuantity(product.id, target);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Não foi possível atualizar a quantidade.');
+              } finally {
+                setSavingQuantity(false);
+              }
+            }}
+            className="rounded-2xl border border-[#E8EAF0] bg-[#F8FAFC] p-4 space-y-3"
+          >
+            <div>
+              <h3 className="text-sm font-bold text-[#172033]">Quanto você tem desse produto?</h3>
+              <p className="text-xs text-[#778094] mt-1">Informe o total que existe fisicamente na adega. Não precisa calcular entradas ou saídas.</p>
+            </div>
+            <label className="block text-xs font-semibold text-[#172033]">
+              Quantidade atual ({baseUnit})
+              <input
+                type="number"
+                step="0.001"
+                min="0"
+                inputMode="decimal"
+                value={currentQuantity}
+                onChange={(e) => setCurrentQuantity(e.target.value)}
+                className="mgw-input mt-1.5 text-xl font-bold tabular-nums"
+              />
+            </label>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[11px] text-[#778094]">Saldo registrado: {formatStockQty(balance?.availableQty ?? 0, baseUnit)}</p>
+              <button type="submit" disabled={savingQuantity || Number(currentQuantity.replace(',', '.')) === (balance?.availableQty ?? 0)} className="mgw-btn-primary min-h-[42px] px-4 cursor-pointer disabled:opacity-50">
+                {savingQuantity ? 'Salvando...' : 'Salvar quantidade'}
+              </button>
+            </div>
+          </form>
+
+          <details className="border-t border-[#E8EAF0] pt-4">
+            <summary className="cursor-pointer text-sm font-semibold text-[#172033]">
+              Configurações avançadas de estoque
+            </summary>
+            <div className="pt-4 space-y-6">
           <form onSubmit={handleSaveProductSettings} className="space-y-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#778094]">
               Parâmetros de Saldo e Alerta
@@ -307,6 +357,8 @@ export function InventoryProductConfigModal({
                 </button>
               </div>
             </form>
+            </div>
+          </details>
           </div>
         </div>
       </div>
