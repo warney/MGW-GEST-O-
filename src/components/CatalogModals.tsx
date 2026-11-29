@@ -104,6 +104,10 @@ interface ProductFormModalProps {
   onProdPackageTypeChange?: (val: ProductPackageType) => void;
   prodUnitsPerPackage?: string;
   onProdUnitsPerPackageChange?: (val: string) => void;
+  cigarettePackagePrice?: string;
+  onCigarettePackagePriceChange?: (val: string) => void;
+  cigaretteUnitsPerPackage?: string;
+  onCigaretteUnitsPerPackageChange?: (val: string) => void;
 }
 
 export function ProductFormModal({
@@ -159,6 +163,10 @@ export function ProductFormModal({
   onProdPackageTypeChange,
   prodUnitsPerPackage = '1',
   onProdUnitsPerPackageChange,
+  cigarettePackagePrice = '',
+  onCigarettePackagePriceChange,
+  cigaretteUnitsPerPackage = '20',
+  onCigaretteUnitsPerPackageChange,
 }: ProductFormModalProps) {
   useEscapeClose(open, () => {
     if (!saving) onClose();
@@ -167,6 +175,7 @@ export function ProductFormModal({
   if (!open || typeof document === 'undefined') return null;
 
   const isAdega = businessSegment === 'adega';
+  const isCigaretteCategory = isAdega && prodCategory.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase() === 'cigarros';
 
   const categoryOptions = selectableCategories.some(
     (c) => c.toLowerCase() === prodCategory.trim().toLowerCase(),
@@ -397,6 +406,29 @@ export function ProductFormModal({
                       </div>
                     </div>
                   </div>
+                  {isCigaretteCategory ? (
+                    <div className="rounded-xl border border-[#F5B900]/50 bg-[#FFF9E6] p-3 space-y-3">
+                      <div>
+                        <h5 className="text-sm font-semibold text-[#172033]">Venda de cigarros</h5>
+                        <p className="text-xs text-[#778094] mt-0.5">Cadastre os dois preços aqui. O estoque continua sendo controlado por unidade.</p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#172033] mb-1.5" htmlFor="cigarette-unit-price">Preço por cigarro (R$) *</label>
+                          <input id="cigarette-unit-price" type="number" min="0.01" step="0.01" inputMode="decimal" value={prodPrice} onChange={(e) => onProdPriceChange(e.target.value)} required className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm font-mono tabular-nums" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-[#172033] mb-1.5" htmlFor="cigarette-pack-price">Preço por carteira (R$) *</label>
+                          <input id="cigarette-pack-price" type="number" min="0.01" step="0.01" inputMode="decimal" placeholder="Ex.: 18,00" value={cigarettePackagePrice} onChange={(e) => onCigarettePackagePriceChange?.(e.target.value)} required className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm font-mono tabular-nums" />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-[#172033] mb-1.5" htmlFor="cigarette-pack-quantity">Cigarros por carteira *</label>
+                        <input id="cigarette-pack-quantity" type="number" min="1" max="1000" step="1" inputMode="numeric" value={cigaretteUnitsPerPackage} onChange={(e) => onCigaretteUnitsPerPackageChange?.(e.target.value)} required className="w-full min-h-[44px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm font-mono tabular-nums" />
+                        <p className="text-xs text-[#778094] mt-1">Normalmente 20. Você pode ajustar conforme a carteira.</p>
+                      </div>
+                    </div>
+                  ) : (
                   <div className="rounded-xl bg-[#F7F8FC] p-3 space-y-3">
                     <div>
                       <h5 className="text-sm font-semibold text-[#172033]">Como você vende este produto?</h5>
@@ -428,6 +460,7 @@ export function ProductFormModal({
                       </div>
                     )}
                   </div>
+                  )}
                 </div>
               </details>
             </>
