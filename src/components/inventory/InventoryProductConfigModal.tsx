@@ -363,6 +363,7 @@ export function InventoryProductConfigModal({
               </div>
             </form>
             </div>
+            </div>
           </details>
           </div>
         </div>
