@@ -254,7 +254,7 @@ export function ProductFormModal({
                     </p>
                   </div>
                   <span className="px-2.5 py-1 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-semibold text-[#92400E] shrink-0">
-                    Adega
+                    Segmento: Adega
                   </span>
                 </div>
 
