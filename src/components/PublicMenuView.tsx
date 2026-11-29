@@ -2669,7 +2669,7 @@ export function PublicMenuView({
                               loading="lazy"
                               referrerPolicy="no-referrer"
                               onError={() => markImageBroken(combo.imageUrl)}
-                              className={{`w-full h-full ${isAdega ? 'object-contain p-2 sm:p-3' : 'object-cover group-hover:scale-105'} transition-transform duration-200`}}
+                              className={`w-full h-full ${isAdega ? 'object-contain p-2 sm:p-3' : 'object-cover group-hover:scale-105'} transition-transform duration-200`}
                             />
                           ) : (
                             <>
