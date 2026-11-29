@@ -83,10 +83,25 @@ export function buildAdegaProductSaleOptions(
   product: ProductRecord,
   packagingConversions: InventoryPackagingConversionRecord[],
 ): AdegaProductSaleOption[] {
-  return buildProductConversionOptions(product, packagingConversions).map((opt) => ({
-    ...opt,
-    unitSalePrice: roundCurrency(Math.max(0, Number(product.unitPrice) || 0) * opt.factorToBase),
-  }));
+  const isCigarette = product.category.trim().normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() === 'cigarros';
+  return buildProductConversionOptions(product, packagingConversions)
+    .filter((opt) => !isCigarette || opt.source !== 'product_package')
+    .filter((opt) => {
+      if (!isCigarette || opt.source !== 'custom') return true;
+      const conversion = packagingConversions.find((item) => item.id === opt.packagingConversionId);
+      return conversion?.salePrice !== null && conversion?.salePrice !== undefined;
+    })
+    .map((opt) => {
+      const conversion = opt.source === 'custom'
+        ? packagingConversions.find((item) => item.id === opt.packagingConversionId)
+        : null;
+      return {
+        ...opt,
+        unitSalePrice: isCigarette && opt.source === 'custom'
+          ? roundCurrency(Math.max(0, Number(conversion?.salePrice) || 0))
+          : roundCurrency(Math.max(0, Number(product.unitPrice) || 0) * opt.factorToBase),
+      };
+    });
 }
 
 export interface AdegaCatalogSearchResult {
