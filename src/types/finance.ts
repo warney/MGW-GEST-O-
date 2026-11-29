@@ -119,7 +119,7 @@ export interface SelectedProductAddon {
   optionIds: string[];
 }
 
-export const EXPENSE_CATEGORIES = [
+export const LANCHONETE_EXPENSE_CATEGORIES = [
   'Ingredientes',
   'Carnes e hambúrgueres',
   'Pães',
@@ -132,7 +132,28 @@ export const EXPENSE_CATEGORIES = [
   'Outros',
 ] as const;
 
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+export const ADEGA_EXPENSE_CATEGORIES = [
+  'Compra de bebidas',
+  'Gelo',
+  'Embalagens e descartáveis',
+  'Frete e transporte',
+  'Taxas de cartão e delivery',
+  'Energia elétrica',
+  'Água',
+  'Aluguel',
+  'Funcionários',
+  'Manutenção e limpeza',
+  'Marketing e divulgação',
+  'Impostos e taxas',
+  'Outros',
+] as const;
+
+// Alias mantido para compatibilidade com módulos legados de Lanchonete.
+export const EXPENSE_CATEGORIES = LANCHONETE_EXPENSE_CATEGORIES;
+
+export type ExpenseCategory =
+  | (typeof LANCHONETE_EXPENSE_CATEGORIES)[number]
+  | (typeof ADEGA_EXPENSE_CATEGORIES)[number];
 
 export type DashboardGranularity = 'daily' | 'weekly' | 'monthly';
 
