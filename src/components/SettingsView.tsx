@@ -86,6 +86,9 @@ export function SettingsView({
   canManageShopSettings = true,
   canManageDigitalMenu = true,
 }: SettingsViewProps) {
+  const businessSegment = resolveTenantSegment(tenant);
+  const isAdega = businessSegment === 'adega';
+  const segmentLabel = isAdega ? 'Adega' : 'Lanchonete';
   const defaultTab = canManageShopSettings
     ? initialTab
     : 'catalog';
@@ -161,7 +164,7 @@ export function SettingsView({
       if (!cleanName) {
         throw new Error('Informe o nome do estabelecimento.');
       }
-      if (!Number.isFinite(parsedPrice) || parsedPrice <= 0) {
+      if (!isAdega && (!Number.isFinite(parsedPrice) || parsedPrice <= 0)) {
         throw new Error('O preço do X-Salada deve ser maior que zero.');
       }
       if (!Number.isFinite(parsedDaily) || parsedDaily < 0) {
@@ -176,7 +179,7 @@ export function SettingsView({
 
       await onSaveSettings({
         establishmentName: cleanName,
-        xSaladaPrice: parsedPrice,
+        xSaladaPrice: isAdega ? settings.xSaladaPrice : parsedPrice,
         dailyGoal: parsedDaily,
         monthlyGoal: parsedMonthly,
         startDate,
@@ -185,7 +188,7 @@ export function SettingsView({
       setSavedToast(true);
       setTimeout(() => setSavedToast(false), 3500);
     } catch (err) {
-      console.error('Erro ao validar ou salvar Configurações da Lanchonete:', err);
+      console.error(`Erro ao validar ou salvar Configurações da ${segmentLabel}:`, err);
       setError(
         err instanceof Error ? err.message : 'Erro ao salvar configurações.',
       );
@@ -217,7 +220,7 @@ export function SettingsView({
             }`}
           >
             <Store className="w-4 h-4" />
-            Dados da Lanchonete
+            Dados da {segmentLabel}
           </button>
         )}
 
@@ -273,7 +276,7 @@ export function SettingsView({
         <section id="establishment-details" className="scroll-mt-24 bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="border-b border-[#E5E7EB] pb-4">
             <h2 className="text-lg font-bold text-[#111827]">
-              Configurações da Lanchonete
+              Configurações da {segmentLabel}
             </h2>
             <p className="text-xs text-[#6B7280] mt-1">
               Todas as alterações são salvas permanentemente na nuvem.
@@ -353,12 +356,14 @@ export function SettingsView({
               </div>
             </div>
 
+            {!isAdega && (
             <div className="pt-2 border-t border-[#E5E7EB]">
               <h3 className="text-sm font-semibold text-[#111827]">Parâmetros operacionais</h3>
               <p className="text-xs text-[#6B7280] mt-1">Valores padrão usados nos próximos lançamentos. Alterar aqui não modifica o histórico.</p>
             </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              {!isAdega && <div>
                 <label
                   htmlFor="cfg-price"
                   className="block text-xs font-medium text-[#4B5563] mb-1.5"
@@ -379,7 +384,7 @@ export function SettingsView({
                 <p className="text-[11px] text-[#6B7280] mt-1">
                   Usado como padrão nas próximas vendas sem alterar o histórico antigo.
                 </p>
-              </div>
+              </div>}
 
               <div>
                 <label
