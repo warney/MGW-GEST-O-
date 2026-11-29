@@ -205,6 +205,31 @@ export type DigitalMenuSettingsInput = Omit<
   'tenantId' | 'updatedAtMs'
 >;
 
+export interface PublicCatalogPackagingOption {
+  id: string;
+  packageLabel: string;
+  packageType: ProductSaleUnit;
+  factorToBase: number;
+  active: boolean;
+}
+
+export interface PublicCatalogComboComponent {
+  id?: string;
+  productId: string;
+  productName: string;
+  unitLabel: string;
+  quantity: number;
+  conversionFactor: number;
+  baseQuantity: number;
+}
+
+export interface PublicCatalogCategory {
+  id: string;
+  name: string;
+  sortOrder: number;
+  active: boolean;
+}
+
 export interface PublicCatalogProduct {
   id: string;
   name: string;
@@ -212,6 +237,17 @@ export interface PublicCatalogProduct {
   unitPrice: number;
   countsAsXSalada: boolean;
   imageUrl?: string;
+  description?: string;
+  brand?: string;
+  barcode?: string | null;
+  volumeValue?: number | null;
+  volumeUnit?: ProductVolumeUnit | null;
+  saleUnit?: ProductSaleUnit;
+  packageType?: ProductPackageType;
+  unitsPerPackage?: number;
+  availableQty?: number;
+  allowNegativeStock?: boolean;
+  packagingOptions?: PublicCatalogPackagingOption[];
   addonGroups?: PublicProductAddonGroup[];
 }
 
@@ -225,11 +261,13 @@ export interface PublicCatalogCombo {
   category?: string;
   isAvailable?: boolean;
   maxAvailableQty?: number | null;
+  components?: PublicCatalogComboComponent[];
 }
 
 export interface PublicDigitalMenuPayload {
   found: boolean;
   store: (DigitalMenuSettingsInput & { timezone?: string; businessSegment?: BusinessSegment }) | null;
+  categories?: PublicCatalogCategory[];
   products: PublicCatalogProduct[];
   combos: PublicCatalogCombo[];
   deliveryPricing?: PublicDeliveryPricingSettings | null;
@@ -241,6 +279,8 @@ export interface OnlineOrderCartItem {
   id: string;
   quantity: number;
   note?: string;
+  conversionSource?: 'base' | 'product_package' | 'custom';
+  packagingConversionId?: string | null;
   selectedAddons?: SelectedProductAddon[];
 }
 
@@ -258,9 +298,12 @@ export interface CreatePublicOrderPayload {
   changeFor: number | null;
   customerNote: string;
   items: OnlineOrderCartItem[];
+  idempotencyKey?: string;
+  ageConfirmed?: boolean;
 }
 
 export interface CreatePublicOrderResponse {
+  duplicate?: boolean;
   orderId: string;
   orderNumber: number;
   orderCode: string;
@@ -287,6 +330,11 @@ export interface OnlineOrderItemSnapshot {
   lineTotal: number;
   estimatedUnitCost: number;
   xSaladasPerUnit: number;
+  unitLabel?: string;
+  conversionFactor?: number;
+  conversionSource?: 'base' | 'product_package' | 'custom';
+  packagingConversionId?: string | null;
+  baseQuantity?: number;
   components: SaleLineComponentSnapshot[];
   selectedAddons: Array<{ groupId: string; groupName: string; options: Array<{ id: string; name: string; price: number }> }>;
   itemNote: string;
@@ -384,6 +432,9 @@ export interface PublicOrderTrackingRecord {
     quantity: number;
     unitPrice: number;
     lineTotal: number;
+    unitLabel?: string;
+    conversionFactor?: number;
+    baseQuantity?: number;
     selectedAddons: Array<{ groupId: string; groupName: string; options: Array<{ id: string; name: string; price: number }> }>;
     itemNote: string;
   }>;
@@ -515,6 +566,7 @@ export interface ComboInput {
 }
 
 export type SaleMode = 'individual' | 'combo' | 'mixed';
+export type SaleStatus = 'completed' | 'cancelled' | 'refunded';
 
 export interface SaleLineComponentSnapshot {
   productId: string;
@@ -522,6 +574,10 @@ export interface SaleLineComponentSnapshot {
   quantityPerUnit: number;
   totalQuantity: number;
   countsAsXSalada: boolean;
+  unitLabel?: string;
+  conversionFactor?: number;
+  packagingConversionId?: string | null;
+  baseQuantity?: number;
 }
 
 export interface SaleLineItemSnapshot {
@@ -539,6 +595,11 @@ export interface SaleLineItemSnapshot {
   estimatedUnitCost: number;
   xSaladasPerUnit: number;
   components: SaleLineComponentSnapshot[];
+  unitLabel?: string;
+  conversionFactor?: number;
+  conversionSource?: 'base' | 'product_package' | 'custom';
+  packagingConversionId?: string | null;
+  baseQuantity?: number;
 }
 
 export interface SaleRecord {
@@ -548,6 +609,18 @@ export interface SaleRecord {
   quantity: number;
   unitPrice: number;
   totalAmount: number;
+  subtotalAmount?: number | null;
+  discountAmount?: number;
+  status?: SaleStatus;
+  stockDeducted?: boolean;
+  stockReturned?: boolean;
+  cancelledAtMs?: number | null;
+  cancelledReason?: string;
+  cancelledByEmail?: string;
+  refundedAtMs?: number | null;
+  refundReason?: string;
+  refundedByEmail?: string;
+  idempotencyKey?: string | null;
   paymentMethod: PaymentMethod;
   note: string;
   saleMode?: SaleMode;
@@ -611,6 +684,9 @@ export interface SaleInput {
   quantity: number;
   unitPrice: number;
   totalAmount?: number;
+  subtotalAmount?: number | null;
+  discountAmount?: number;
+  status?: SaleStatus;
   paymentMethod: PaymentMethod;
   note: string;
   saleMode?: SaleMode;
@@ -627,6 +703,41 @@ export interface SaleInput {
   customerNumber?: string;
   customerNeighborhood?: string;
   customerComplement?: string;
+}
+
+export interface AdegaSaleItemInput {
+  kind: 'product' | 'combo';
+  refId: string;
+  quantity: number;
+  conversionSource?: 'base' | 'product_package' | 'custom';
+  packagingConversionId?: string | null;
+}
+
+export interface AdegaSaleInput {
+  date: string;
+  paymentMethod: PaymentMethod;
+  discountAmount?: number;
+  note: string;
+  items: AdegaSaleItemInput[];
+  customerId?: string | null;
+  customerName?: string;
+  customerAddress?: string;
+  customerNumber?: string;
+  customerNeighborhood?: string;
+  customerComplement?: string;
+  idempotencyKey?: string;
+}
+
+export interface AdegaSaleMutationResult {
+  sale: SaleRecord;
+  duplicate: boolean;
+}
+
+export interface AdegaSaleReversalInput {
+  saleId: string;
+  action: 'cancelled' | 'refunded';
+  reason: string;
+  idempotencyKey?: string;
 }
 
 export interface ExpenseInput {
@@ -1023,7 +1134,9 @@ export type InventoryMovementType =
   | 'adjustment_out'
   | 'inventory_adjustment'
   | 'return_in'
-  | 'combo_consumption';
+  | 'combo_consumption'
+  | 'sale_exit'
+  | 'sale_return';
 
 export type InventoryMovementDirection = 'in' | 'out';
 

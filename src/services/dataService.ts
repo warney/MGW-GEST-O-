@@ -49,7 +49,18 @@ import {
   type ReceivePurchaseItemInput,
   type RecordInventoryMovementInput,
   type SupplierInput,
+  type ComboAvailabilityResult,
+  type ComboComponentInput,
+  type ComboComponentRecord,
+  type ComboConsumptionItemSnapshot,
+  type ConsumeComboInput,
+  type ConsumeComboResult,
+  type AdegaSaleInput,
+  type AdegaSaleMutationResult,
+  type AdegaSaleReversalInput,
 } from '../types/finance';
+import type { AdegaServerMetricsSnapshot } from '../types/adegaReports';
+import { createAdegaSaleIdempotencyKey } from '../utils/adegaSales';
 import {
   DEFAULT_CUSTOMER_CLASSIFICATION_CONFIG,
   hasNonEmptyAddressFields,
@@ -60,6 +71,7 @@ import {
   createInventoryIdempotencyKey,
   EMPTY_INVENTORY_BUNDLE,
 } from '../utils/inventory';
+import { createComboConsumptionIdempotencyKey } from '../utils/combosComposition';
 import {
   DEFAULT_DIGITAL_MENU_SETTINGS,
   isTerminalOrderStatus,
@@ -124,6 +136,12 @@ import {
   mapShopSettingsRow,
   mapSupabaseAuthErrorMessage,
   mapSupplierRow,
+  mapComboComponentRow,
+  mapComboConsumptionItemRow,
+  mapComboConsumptionRow,
+  type SupabaseComboComponentRow,
+  type SupabaseComboConsumptionItemRow,
+  type SupabaseComboConsumptionRow,
   type SupabaseComboRow,
   type SupabaseDeliveryCourierRow,
   type SupabaseDeliveryCustomerAddressRow,
@@ -803,8 +821,10 @@ export function subscribeAllTenantData(
   const canReadExpenses = hasTenantPermission(ctx.tenant.role, 'expenses:read');
   const canAccessDelivery =
     hasTenantPermission(ctx.tenant.role, 'delivery:view') && canReadSales;
+  const isAdegaSegment =
+    normalizeBusinessSegment(ctx.tenant.businessSegment) === 'adega';
   const canAccessInventory =
-    normalizeBusinessSegment(ctx.tenant.businessSegment) === 'adega' &&
+    isAdegaSegment &&
     hasTenantPermission(ctx.tenant.role, 'inventory:read');
   let active = true;
 
@@ -907,8 +927,38 @@ export function subscribeAllTenantData(
       .select('*')
       .eq('tenant_id', tenantId);
     if (error) throw new Error(error.message);
+
+    const componentsByCombo = new Map<string, ComboComponentRecord[]>();
+    if (isAdegaSegment) {
+      const compRes = await supabase
+        .from('combo_components')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .order('sort_order', { ascending: true });
+
+      if (
+        compRes.error &&
+        !compRes.error.message.toLowerCase().includes('does not exist')
+      ) {
+        throw new Error(compRes.error.message);
+      }
+
+      if (!compRes.error && Array.isArray(compRes.data)) {
+        for (const row of compRes.data as SupabaseComboComponentRow[]) {
+          const mappedComp = mapComboComponentRow(row);
+          const list = componentsByCombo.get(mappedComp.comboId) ?? [];
+          list.push(mappedComp);
+          componentsByCombo.set(mappedComp.comboId, list);
+        }
+      }
+    }
+
     if (active) {
-      const mapped = ((data ?? []) as SupabaseComboRow[]).map(mapComboRow);
+      const mapped = ((data ?? []) as SupabaseComboRow[]).map((row) =>
+        isAdegaSegment
+          ? mapComboRow(row, componentsByCombo.get(row.id))
+          : mapComboRow(row),
+      );
       callbacks.onCombos(sortCombos(mapped));
     }
   };
@@ -1241,6 +1291,34 @@ export function subscribeAllTenantData(
   const fetchInventoryData = async () => {
     if (!callbacks.onInventory) return;
     if (!canAccessInventory) {
+      if (
+        isAdegaSegment &&
+        hasTenantPermission(ctx.tenant.role, 'sales:create')
+      ) {
+        const { data: posData, error: posError } = await supabase.rpc(
+          'adega_get_pos_inventory_snapshot',
+          { p_tenant_id: tenantId },
+        );
+        if (!active) return;
+        if (posError || !posData || typeof posData !== 'object') {
+          callbacks.onInventory({ ...EMPTY_INVENTORY_BUNDLE });
+          return;
+        }
+        const snap = posData as {
+          balances?: SupabaseInventoryBalanceRow[];
+          packagingConversions?: SupabaseInventoryPackagingConversionRow[];
+        };
+        callbacks.onInventory({
+          ...EMPTY_INVENTORY_BUNDLE,
+          balances: Array.isArray(snap.balances)
+            ? snap.balances.map(mapInventoryBalanceRow)
+            : [],
+          packagingConversions: Array.isArray(snap.packagingConversions)
+            ? snap.packagingConversions.map(mapInventoryPackagingConversionRow)
+            : [],
+        });
+        return;
+      }
       if (active) callbacks.onInventory({ ...EMPTY_INVENTORY_BUNDLE });
       return;
     }
@@ -1257,6 +1335,8 @@ export function subscribeAllTenantData(
       receiptItemsRes,
       countsRes,
       countItemsRes,
+      comboConsumptionsRes,
+      comboConsumptionItemsRes,
     ] = await Promise.all([
       supabase.from('inventory_balances').select('*').eq('tenant_id', tenantId),
       supabase
@@ -1303,6 +1383,16 @@ export function subscribeAllTenantData(
         .from('inventory_count_items')
         .select('*')
         .eq('tenant_id', tenantId),
+      supabase
+        .from('combo_consumptions')
+        .select('*')
+        .eq('tenant_id', tenantId)
+        .order('created_at', { ascending: false })
+        .limit(300),
+      supabase
+        .from('combo_consumption_items')
+        .select('*')
+        .eq('tenant_id', tenantId),
     ]);
 
     if (balancesRes.error) {
@@ -1314,6 +1404,16 @@ export function subscribeAllTenantData(
     }
 
     if (!active) return;
+
+    const consumptionItemsById = new Map<string, ComboConsumptionItemSnapshot[]>();
+    if (!comboConsumptionItemsRes.error && Array.isArray(comboConsumptionItemsRes.data)) {
+      for (const row of comboConsumptionItemsRes.data as SupabaseComboConsumptionItemRow[]) {
+        const mappedItem = mapComboConsumptionItemRow(row);
+        const list = consumptionItemsById.get(mappedItem.consumptionId) ?? [];
+        list.push(mappedItem);
+        consumptionItemsById.set(mappedItem.consumptionId, list);
+      }
+    }
 
     callbacks.onInventory({
       balances: (
@@ -1368,6 +1468,12 @@ export function subscribeAllTenantData(
         ? []
         : ((countItemsRes.data ?? []) as SupabaseInventoryCountItemRow[]).map(
             mapInventoryCountItemRow,
+          ),
+      comboConsumptions: comboConsumptionsRes.error
+        ? []
+        : ((comboConsumptionsRes.data ?? []) as SupabaseComboConsumptionRow[]).map(
+            (row) =>
+              mapComboConsumptionRow(row, consumptionItemsById.get(row.id) ?? []),
           ),
     });
   };
@@ -1426,6 +1532,14 @@ export function subscribeAllTenantData(
       { event: '*', schema: 'public', table: 'combos', filter: `tenant_id=eq.${tenantId}` },
       () => void fetchCombos().catch((e) => active && callbacks.onError(e as Error)),
     );
+
+  if (isAdegaSegment) {
+    channel = channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'combo_components', filter: `tenant_id=eq.${tenantId}` },
+      () => void fetchCombos().catch((e) => active && callbacks.onError(e as Error)),
+    );
+  }
 
   if (canReadSales) {
     channel = channel
@@ -1555,6 +1669,8 @@ export function subscribeAllTenantData(
       'purchase_receipt_items',
       'inventory_counts',
       'inventory_count_items',
+      'combo_consumptions',
+      'combo_consumption_items',
     ]) {
       channel = channel.on(
         'postgres_changes',
@@ -2038,6 +2154,8 @@ export async function createPublicOnlineOrder(
     p_delivery_neighborhood: payload.deliveryNeighborhood ?? '',
     p_delivery_city: payload.deliveryCity ?? '',
     p_delivery_region_id: payload.deliveryRegionId ?? null,
+    p_idempotency_key: payload.idempotencyKey ?? null,
+    p_age_confirmed: Boolean(payload.ageConfirmed),
   });
   if (error) throw new Error(error.message);
   return data as CreatePublicOrderResponse;
@@ -3338,3 +3456,297 @@ export async function cancelInventoryCount(
   if (error) throw new Error(error.message);
   notifyTenantRefresh(ctx.tenant.tenantId);
 }
+
+// ==================== ETAPA 5 — COMBOS E COMPOSICAO (SEGMENTO ADEGA) ====================
+
+function assertAdegaComboSegment(ctx: DataExecutionContext): void {
+  if (normalizeBusinessSegment(ctx.tenant.businessSegment) !== 'adega') {
+    throw new Error(
+      'Composição avançada e baixa integrada de combos são exclusivas do segmento Adega.',
+    );
+  }
+}
+
+export async function saveAdegaComboWithComposition(
+  ctx: DataExecutionContext,
+  input: ComboInput,
+  comboId?: string,
+): Promise<string> {
+  assertAdegaComboSegment(ctx);
+  if (!hasTenantPermission(ctx.tenant.role, 'catalog:write')) {
+    throw new Error('Permissão insuficiente para cadastrar ou editar combos.');
+  }
+
+  const rawComponents: ComboComponentInput[] =
+    input.components && input.components.length > 0
+      ? input.components
+      : (input.items || []).map((i) => ({
+          productId: i.productId,
+          quantity: i.quantity,
+          conversionFactor: 1,
+        }));
+
+  if (isDemoSandboxActive()) {
+    return demoMutations.saveAdegaComboWithComposition(
+      { ...input, components: rawComponents },
+      comboId,
+      ctx.tenant.tenantId,
+    );
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('combo_save_with_composition', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_combo_id: comboId || null,
+    p_name: input.name,
+    p_description: input.description || '',
+    p_category: input.category || '',
+    p_notes: input.notes || '',
+    p_sale_price: roundCurrency(Number(input.salePrice) || 0),
+    p_active: Boolean(input.active),
+    p_image_url: input.imageUrl || '',
+    p_image_path: input.imagePath || '',
+    p_components: rawComponents.map((c) => ({
+      productId: c.productId,
+      quantity: c.quantity,
+      unitLabel: c.unitLabel || '',
+      conversionFactor: c.conversionFactor ?? 1,
+      packagingConversionId: c.packagingConversionId ?? null,
+    })),
+  });
+  if (error) throw new Error(error.message);
+  notifyTenantRefresh(ctx.tenant.tenantId);
+  const res = (data ?? {}) as Record<string, unknown>;
+  return String(res.comboId || comboId || '');
+}
+
+export async function checkComboAvailability(
+  ctx: DataExecutionContext,
+  comboId: string,
+  comboQuantity = 1,
+): Promise<ComboAvailabilityResult> {
+  assertAdegaComboSegment(ctx);
+  if (
+    !hasTenantPermission(ctx.tenant.role, 'inventory:read') &&
+    !hasTenantPermission(ctx.tenant.role, 'catalog:read')
+  ) {
+    throw new Error('Permissão insuficiente para verificar disponibilidade do combo.');
+  }
+
+  if (isDemoSandboxActive()) {
+    return demoMutations.checkComboAvailability(comboId, comboQuantity);
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('combo_check_availability', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_combo_id: comboId,
+    p_combo_quantity: comboQuantity,
+  });
+  if (error) throw new Error(error.message);
+  return data as ComboAvailabilityResult;
+}
+
+export async function consumeComboComponents(
+  ctx: DataExecutionContext,
+  input: ConsumeComboInput,
+): Promise<ConsumeComboResult> {
+  assertAdegaComboSegment(ctx);
+  if (
+    !hasTenantPermission(ctx.tenant.role, 'inventory:write') &&
+    !hasTenantPermission(ctx.tenant.role, 'sales:create')
+  ) {
+    throw new Error('Permissão insuficiente para baixar estoque dos componentes do combo.');
+  }
+
+  const rawKey = input.idempotencyKey;
+  if (rawKey !== undefined && String(rawKey).trim().length < 8) {
+    throw new Error(
+      'Chave de idempotência obrigatória (mínimo de 8 caracteres) para consumir combo.',
+    );
+  }
+  const key =
+    rawKey !== undefined
+      ? String(rawKey).trim().slice(0, 120)
+      : createComboConsumptionIdempotencyKey('cmb').slice(0, 120);
+
+  if (isDemoSandboxActive()) {
+    return demoMutations.consumeComboComponents(
+      { ...input, idempotencyKey: key },
+      ctx.user.email,
+    );
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('combo_consume_components', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_combo_id: input.comboId,
+    p_combo_quantity: input.comboQuantity,
+    p_origin_type: input.originType || 'combo_consumption',
+    p_origin_id: input.originId ?? null,
+    p_notes: input.notes ?? '',
+    p_idempotency_key: key,
+  });
+  if (error) throw new Error(error.message);
+  notifyTenantRefresh(ctx.tenant.tenantId);
+  return data as ConsumeComboResult;
+}
+
+// ==================== ETAPA 6 — VENDAS MULTISSEGMENTO (ADEGA) ====================
+
+export async function createAdegaSale(
+  ctx: DataExecutionContext,
+  input: AdegaSaleInput,
+): Promise<AdegaSaleMutationResult> {
+  if (normalizeBusinessSegment(ctx.tenant.businessSegment) !== 'adega') {
+    throw new Error(
+      'Operação exclusiva para estabelecimentos do segmento Adega.',
+    );
+  }
+  if (!hasTenantPermission(ctx.tenant.role, 'sales:create')) {
+    throw new Error('Permissão insuficiente para registrar vendas.');
+  }
+
+  const cleanKey = input.idempotencyKey?.trim()
+    ? input.idempotencyKey.trim().slice(0, 120)
+    : createAdegaSaleIdempotencyKey('adg_sale');
+
+  if (isDemoSandboxActive()) {
+    return demoMutations.createAdegaSale(
+      { ...input, idempotencyKey: cleanKey },
+      ctx.user.email,
+    );
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('adega_create_sale', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_date: input.date,
+    p_payment_method: input.paymentMethod,
+    p_discount_amount: roundCurrency(Math.max(0, Number(input.discountAmount) || 0)),
+    p_note: (input.note || '').trim().slice(0, 240),
+    p_items: input.items,
+    p_customer: {
+      customerId: input.customerId ?? null,
+      customerName: (input.customerName || '').trim(),
+      customerAddress: (input.customerAddress || '').trim(),
+      customerNumber: (input.customerNumber || '').trim(),
+      customerNeighborhood: (input.customerNeighborhood || '').trim(),
+      customerComplement: (input.customerComplement || '').trim(),
+    },
+    p_idempotency_key: cleanKey,
+  });
+
+  if (error) throw new Error(error.message);
+  notifyTenantRefresh(ctx.tenant.tenantId);
+
+  const res = (data ?? {}) as { duplicate?: boolean; sale?: SupabaseSaleRow };
+  if (!res.sale) {
+    throw new Error('Resposta inválida do servidor ao registrar venda da adega.');
+  }
+  return {
+    duplicate: Boolean(res.duplicate),
+    sale: mapSaleRow(res.sale),
+  };
+}
+
+export async function reverseAdegaSale(
+  ctx: DataExecutionContext,
+  input: AdegaSaleReversalInput,
+): Promise<AdegaSaleMutationResult> {
+  if (normalizeBusinessSegment(ctx.tenant.businessSegment) !== 'adega') {
+    throw new Error(
+      'Cancelamento/estorno com devolução de estoque disponível apenas para o segmento Adega.',
+    );
+  }
+  if (!hasTenantPermission(ctx.tenant.role, 'sales:update')) {
+    throw new Error(
+      'Apenas proprietários, administradores ou gerentes podem cancelar ou estornar vendas.',
+    );
+  }
+
+  const reason = (input.reason || '').trim();
+  if (reason.length < 3) {
+    throw new Error(
+      'Informe o motivo do cancelamento ou estorno (mínimo 3 caracteres).',
+    );
+  }
+
+  if (isDemoSandboxActive()) {
+    return demoMutations.reverseAdegaSale(input, ctx.user.email);
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('adega_reverse_sale', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_sale_id: input.saleId,
+    p_action: input.action,
+    p_reason: reason,
+    p_idempotency_key: input.idempotencyKey ?? null,
+  });
+
+  if (error) throw new Error(error.message);
+  notifyTenantRefresh(ctx.tenant.tenantId);
+
+  const res = (data ?? {}) as { duplicate?: boolean; sale?: SupabaseSaleRow };
+  if (!res.sale) {
+    throw new Error('Resposta inválida do servidor ao cancelar/estornar venda.');
+  }
+  return {
+    duplicate: Boolean(res.duplicate),
+    sale: mapSaleRow(res.sale),
+  };
+}
+
+// ==================== ETAPA 8 — DASHBOARD E RELATÓRIOS (ADEGA) ====================
+
+export async function fetchAdegaServerMetricsSnapshot(
+  ctx: DataExecutionContext,
+  params: {
+    startDate: string;
+    endDate: string;
+    prevStartDate?: string;
+    prevEndDate?: string;
+    todayDate?: string;
+  },
+): Promise<AdegaServerMetricsSnapshot | null> {
+  if (normalizeBusinessSegment(ctx.tenant.businessSegment) !== 'adega') {
+    return null;
+  }
+  if (
+    !hasTenantPermission(ctx.tenant.role, 'reports:view') &&
+    !hasTenantPermission(ctx.tenant.role, 'dashboard:view')
+  ) {
+    return null;
+  }
+  if (isDemoSandboxActive()) {
+    return null;
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('adega_get_reports_bundle', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_start_date: params.startDate,
+    p_end_date: params.endDate,
+    p_prev_start_date: params.prevStartDate ?? null,
+    p_prev_end_date: params.prevEndDate ?? null,
+    p_today_date: params.todayDate ?? null,
+  });
+
+  if (error) {
+    const msg = error.message.toLowerCase();
+    if (
+      msg.includes('could not find the function') ||
+      msg.includes('does not exist')
+    ) {
+      return null;
+    }
+    throw new Error(error.message);
+  }
+
+  if (!data || typeof data !== 'object') return null;
+  return data as AdegaServerMetricsSnapshot;
+}
+
+
+

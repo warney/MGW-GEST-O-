@@ -131,6 +131,7 @@ export function computeDashboardHeroMetrics(
 
   const prevSalesCount = sales.filter(
     (s) =>
+      (!s.status || s.status === 'completed') &&
       s.date >= reportSummary.range.prevStart &&
       s.date <= reportSummary.range.prevEnd,
   ).length;

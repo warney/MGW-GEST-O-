@@ -48,7 +48,10 @@ import {
   type ProductRecord,
   type ProductSaleUnit,
   type ProductVolumeUnit,
+  type PublicCatalogCategory,
   type PublicCatalogCombo,
+  type PublicCatalogComboComponent,
+  type PublicCatalogPackagingOption,
   type PublicCatalogProduct,
   type PublicDeliveryPricingSettings,
   type PublicDeliveryRegion,
@@ -61,6 +64,7 @@ import {
   type SaleMode,
   type SaleOrigin,
   type SaleRecord,
+  type SaleStatus,
   type ShopSettings,
   type SubscriptionStatus,
   type TenantBillingBlockReason,
@@ -229,6 +233,18 @@ export interface SupabaseSaleRow {
   quantity: number | string;
   unit_price: number | string;
   total_amount: number | string;
+  subtotal_amount?: number | string | null;
+  discount_amount?: number | string | null;
+  status?: string | null;
+  stock_deducted?: boolean | null;
+  stock_returned?: boolean | null;
+  cancelled_at?: string | null;
+  cancelled_reason?: string | null;
+  cancelled_by_email?: string | null;
+  refunded_at?: string | null;
+  refund_reason?: string | null;
+  refunded_by_email?: string | null;
+  idempotency_key?: string | null;
   payment_method: string;
   note: string;
   sale_mode?: string | null;
@@ -285,6 +301,11 @@ export interface SupabaseOnlineOrderItemRow {
   x_saladas_per_unit: number;
   components: unknown;
   item_note: string;
+  unit_label?: string | null;
+  conversion_factor?: number | string | null;
+  conversion_source?: string | null;
+  packaging_conversion_id?: string | null;
+  base_quantity?: number | string | null;
   selected_addons?: unknown;
   created_at?: string;
 }
@@ -531,28 +552,74 @@ export function parseSaleItemsSafe(raw: unknown): SaleLineItemSnapshot[] | undef
     .slice(0, 50)
     .map((entry) => {
       const compsRaw = Array.isArray(entry.components) ? entry.components : [];
-      const components = compsRaw
+      const components: SaleLineComponentSnapshot[] = compsRaw
         .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
         .slice(0, 30)
-        .map((c) => ({
-          productId: String(c.productId || ''),
-          productName: String(c.productName || 'Produto'),
-          quantityPerUnit: Math.max(1, Math.trunc(Number(c.quantityPerUnit) || 1)),
-          totalQuantity: Math.max(1, Math.trunc(Number(c.totalQuantity) || 1)),
-          countsAsXSalada: Boolean(c.countsAsXSalada),
-        }));
+        .map((c) => {
+          const comp: SaleLineComponentSnapshot = {
+            productId: String(c.productId || ''),
+            productName: String(c.productName || 'Produto'),
+            quantityPerUnit: Math.max(0.001, Number(c.quantityPerUnit) || 1),
+            totalQuantity: Math.max(0.001, Number(c.totalQuantity) || 1),
+            countsAsXSalada: Boolean(c.countsAsXSalada),
+          };
+          if (typeof c.unitLabel === 'string' && c.unitLabel.trim()) {
+            comp.unitLabel = c.unitLabel.trim();
+          }
+          if (c.conversionFactor !== undefined && c.conversionFactor !== null) {
+            const cf = Number(c.conversionFactor);
+            if (Number.isFinite(cf) && cf > 0) comp.conversionFactor = cf;
+          }
+          if (c.packagingConversionId !== undefined) {
+            comp.packagingConversionId = c.packagingConversionId
+              ? String(c.packagingConversionId)
+              : null;
+          }
+          if (c.baseQuantity !== undefined && c.baseQuantity !== null) {
+            const bq = Number(c.baseQuantity);
+            if (Number.isFinite(bq) && bq > 0) comp.baseQuantity = bq;
+          }
+          return comp;
+        });
 
-      return {
+      const line: SaleLineItemSnapshot = {
         kind: (entry.kind === 'combo' ? 'combo' : 'product') as 'combo' | 'product',
         refId: String(entry.refId || ''),
         name: String(entry.name || 'Item'),
-        quantity: Math.max(1, Math.trunc(Number(entry.quantity) || 1)),
+        quantity: Math.max(0.001, Number(entry.quantity) || 1),
         unitPrice: Number(entry.unitPrice) || 0,
         lineTotal: Number(entry.lineTotal) || 0,
         estimatedUnitCost: Number(entry.estimatedUnitCost) || 0,
         xSaladasPerUnit: Math.max(0, Math.trunc(Number(entry.xSaladasPerUnit) || 0)),
         components,
       };
+      if (Array.isArray(entry.selectedAddons) && entry.selectedAddons.length > 0) {
+        line.selectedAddons = entry.selectedAddons as SaleLineItemSnapshot['selectedAddons'];
+      }
+      if (typeof entry.unitLabel === 'string' && entry.unitLabel.trim()) {
+        line.unitLabel = entry.unitLabel.trim();
+      }
+      if (entry.conversionFactor !== undefined && entry.conversionFactor !== null) {
+        const cf = Number(entry.conversionFactor);
+        if (Number.isFinite(cf) && cf > 0) line.conversionFactor = cf;
+      }
+      if (
+        entry.conversionSource === 'base' ||
+        entry.conversionSource === 'product_package' ||
+        entry.conversionSource === 'custom'
+      ) {
+        line.conversionSource = entry.conversionSource;
+      }
+      if (entry.packagingConversionId !== undefined) {
+        line.packagingConversionId = entry.packagingConversionId
+          ? String(entry.packagingConversionId)
+          : null;
+      }
+      if (entry.baseQuantity !== undefined && entry.baseQuantity !== null) {
+        const bq = Number(entry.baseQuantity);
+        if (Number.isFinite(bq) && bq > 0) line.baseQuantity = bq;
+      }
+      return line;
     });
   return parsed.length > 0 ? parsed : undefined;
 }
@@ -692,6 +759,13 @@ export function mapSaleRow(row: SupabaseSaleRow): SaleRecord {
       : undefined;
 
   const saleOrigin: SaleOrigin = row.sale_origin === 'online' ? 'online' : 'manual';
+  const rawStatus = String(row.status || 'completed').trim().toLowerCase();
+  const status: SaleStatus =
+    rawStatus === 'cancelled'
+      ? 'cancelled'
+      : rawStatus === 'refunded'
+        ? 'refunded'
+        : 'completed';
 
   return {
     id: row.id,
@@ -700,6 +774,24 @@ export function mapSaleRow(row: SupabaseSaleRow): SaleRecord {
     quantity: Number(row.quantity) || 0,
     unitPrice: Number(row.unit_price) || 0,
     totalAmount: Number(row.total_amount) || 0,
+    subtotalAmount:
+      row.subtotal_amount !== undefined && row.subtotal_amount !== null
+        ? Number(row.subtotal_amount)
+        : undefined,
+    discountAmount:
+      row.discount_amount !== undefined && row.discount_amount !== null
+        ? Number(row.discount_amount) || 0
+        : 0,
+    status,
+    stockDeducted: Boolean(row.stock_deducted),
+    stockReturned: Boolean(row.stock_returned),
+    cancelledAtMs: row.cancelled_at ? isoTimestampToMs(row.cancelled_at) : null,
+    cancelledReason: String(row.cancelled_reason || ''),
+    cancelledByEmail: String(row.cancelled_by_email || ''),
+    refundedAtMs: row.refunded_at ? isoTimestampToMs(row.refunded_at) : null,
+    refundReason: String(row.refund_reason || ''),
+    refundedByEmail: String(row.refunded_by_email || ''),
+    idempotencyKey: row.idempotency_key ?? null,
     paymentMethod: normalizePaymentMethod(row.payment_method),
     note: String(row.note || ''),
     saleMode,
@@ -1407,6 +1499,12 @@ function parseSelectedAddonSnapshots(raw: unknown): Array<{ groupId: string; gro
 export function mapOnlineOrderItemRow(
   row: SupabaseOnlineOrderItemRow,
 ): OnlineOrderItemSnapshot {
+  const factor = Number(row.conversion_factor);
+  const convSource =
+    row.conversion_source === 'product_package' || row.conversion_source === 'custom'
+      ? row.conversion_source
+      : 'base';
+  const baseQty = Number(row.base_quantity);
   return {
     id: row.id,
     itemKind: row.item_kind === 'combo' ? 'combo' : 'product',
@@ -1417,6 +1515,15 @@ export function mapOnlineOrderItemRow(
     lineTotal: roundCurrency(Number(row.line_total) || 0),
     estimatedUnitCost: roundCurrency(Math.max(0, Number(row.estimated_unit_cost) || 0)),
     xSaladasPerUnit: Math.max(0, Math.trunc(Number(row.x_saladas_per_unit) || 0)),
+    ...(typeof row.unit_label === 'string' && row.unit_label.trim()
+      ? { unitLabel: row.unit_label.trim() }
+      : {}),
+    ...(Number.isFinite(factor) && factor > 0 ? { conversionFactor: factor } : {}),
+    ...(row.conversion_source ? { conversionSource: convSource } : {}),
+    ...(row.packaging_conversion_id !== undefined
+      ? { packagingConversionId: row.packaging_conversion_id ?? null }
+      : {}),
+    ...(Number.isFinite(baseQty) && baseQty > 0 ? { baseQuantity: baseQty } : {}),
     components: parseOrderItemComponents(row.components),
     selectedAddons: parseSelectedAddonSnapshots(row.selected_addons),
     itemNote: String(row.item_note || ''),
@@ -1579,22 +1686,82 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
     businessSegment: normalizeBusinessSegment(st.businessSegment ?? st.business_segment),
   };
 
+  const categories: PublicCatalogCategory[] | undefined = Array.isArray(obj.categories)
+    ? obj.categories
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
+        .map((c) => ({
+          id: String(c.id || ''),
+          name: String(c.name || '').trim(),
+          sortOrder: Math.trunc(Number(c.sortOrder ?? c.sort_order) || 0),
+          active: c.active !== false,
+        }))
+        .filter((c) => c.name.length > 0 && c.active)
+        .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'))
+    : undefined;
+
+  const isAdegaStore = store.businessSegment === 'adega';
+
   const products: PublicCatalogProduct[] = Array.isArray(obj.products)
     ? obj.products
         .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
         .map((p) => {
           const cat = String(p.category || 'Outro');
-          return {
+          const product: PublicCatalogProduct = {
             id: String(p.id || ''),
             name: String(p.name || ''),
             category: cat.trim() || 'Outro',
             unitPrice: roundCurrency(Math.max(0, Number(p.unitPrice) || 0)),
-            countsAsXSalada: Boolean(p.countsAsXSalada),
+            countsAsXSalada: isAdegaStore ? false : Boolean(p.countsAsXSalada),
             imageUrl: typeof p.imageUrl === 'string' ? p.imageUrl : '',
             addonGroups: Array.isArray(p.addonGroups)
               ? (p.addonGroups as PublicCatalogProduct['addonGroups'])
               : undefined,
           };
+
+          if (isAdegaStore || p.saleUnit !== undefined || p.packagingOptions !== undefined || p.availableQty !== undefined) {
+            if (typeof p.description === 'string') product.description = p.description;
+            if (typeof p.brand === 'string') product.brand = p.brand;
+            if (p.barcode !== undefined) product.barcode = typeof p.barcode === 'string' ? p.barcode : null;
+            if (p.volumeValue !== undefined) {
+              const vol = Number(p.volumeValue);
+              product.volumeValue = p.volumeValue !== null && Number.isFinite(vol) && vol > 0 ? vol : null;
+            }
+            if (typeof p.volumeUnit === 'string' && ['ml', 'l', 'g', 'kg', 'un'].includes(p.volumeUnit)) {
+              product.volumeUnit = p.volumeUnit as ProductVolumeUnit;
+            }
+            if (typeof p.saleUnit === 'string' && ['unidade', 'garrafa', 'lata', 'pacote', 'caixa', 'fardo'].includes(p.saleUnit)) {
+              product.saleUnit = p.saleUnit as ProductSaleUnit;
+            }
+            if (typeof p.packageType === 'string' && ['individual', 'pacote', 'caixa', 'fardo'].includes(p.packageType)) {
+              product.packageType = p.packageType as ProductPackageType;
+            }
+            if (p.unitsPerPackage !== undefined) {
+              product.unitsPerPackage = Math.max(1, Math.trunc(Number(p.unitsPerPackage) || 1));
+            }
+            if (p.availableQty !== undefined) {
+              product.availableQty = Math.round((Number(p.availableQty) || 0) * 1000) / 1000;
+            }
+            if (typeof p.allowNegativeStock === 'boolean') {
+              product.allowNegativeStock = p.allowNegativeStock;
+            }
+            if (Array.isArray(p.packagingOptions)) {
+              product.packagingOptions = p.packagingOptions
+                .filter((opt): opt is Record<string, unknown> => Boolean(opt && typeof opt === 'object'))
+                .map((opt): PublicCatalogPackagingOption => ({
+                  id: String(opt.id || ''),
+                  packageLabel: String(opt.packageLabel ?? opt.package_label ?? '').trim(),
+                  packageType: (typeof (opt.packageType ?? opt.package_type) === 'string'
+                    && ['unidade', 'garrafa', 'lata', 'pacote', 'caixa', 'fardo'].includes(String(opt.packageType ?? opt.package_type))
+                    ? String(opt.packageType ?? opt.package_type)
+                    : 'caixa') as ProductSaleUnit,
+                  factorToBase: Math.max(0.001, Math.round((Number(opt.factorToBase ?? opt.factor_to_base) || 1) * 1000) / 1000),
+                  active: opt.active !== false,
+                }))
+                .filter((opt) => opt.id && opt.packageLabel && opt.active);
+            }
+          }
+
+          return product;
         })
     : [];
 
@@ -1621,6 +1788,20 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
               c.maxAvailableQty === null
                 ? null
                 : Math.max(0, Math.trunc(Number(c.maxAvailableQty) || 0));
+          }
+          if (Array.isArray(c.components)) {
+            combo.components = c.components
+              .filter((comp): comp is Record<string, unknown> => Boolean(comp && typeof comp === 'object'))
+              .map((comp): PublicCatalogComboComponent => ({
+                id: typeof comp.id === 'string' ? comp.id : undefined,
+                productId: String(comp.productId ?? comp.product_id ?? ''),
+                productName: String(comp.productName ?? comp.product_name ?? 'Produto'),
+                unitLabel: String(comp.unitLabel ?? comp.unit_label ?? 'unidade'),
+                quantity: Math.max(0.001, Number(comp.quantity) || 1),
+                conversionFactor: Math.max(0.001, Number(comp.conversionFactor ?? comp.conversion_factor) || 1),
+                baseQuantity: Math.max(0.001, Number(comp.baseQuantity ?? comp.base_quantity) || 1),
+              }))
+              .filter((comp) => comp.productId);
           }
           return combo;
         })
@@ -1675,6 +1856,7 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
   return {
     found: true,
     store,
+    ...(categories ? { categories } : {}),
     products,
     combos,
     deliveryPricing,
@@ -1695,17 +1877,26 @@ export function mapPublicOrderTrackingRpcResponse(
   const items = Array.isArray(o.items)
     ? o.items
         .filter((it): it is Record<string, unknown> => Boolean(it && typeof it === 'object'))
-        .map((it) => ({
-          id: String(it.id || ''),
-          itemKind: (it.itemKind === 'combo' ? 'combo' : 'product') as 'product' | 'combo',
-          refId: String(it.refId || ''),
-          itemName: String(it.itemName || 'Item'),
-          quantity: Math.max(1, Math.trunc(Number(it.quantity) || 1)),
-          unitPrice: roundCurrency(Number(it.unitPrice) || 0),
-          lineTotal: roundCurrency(Number(it.lineTotal) || 0),
-          selectedAddons: parseSelectedAddonSnapshots(it.selectedAddons),
-          itemNote: String(it.itemNote || ''),
-        }))
+        .map((it) => {
+          const factor = Number(it.conversionFactor);
+          const baseQty = Number(it.baseQuantity);
+          return {
+            id: String(it.id || ''),
+            itemKind: (it.itemKind === 'combo' ? 'combo' : 'product') as 'product' | 'combo',
+            refId: String(it.refId || ''),
+            itemName: String(it.itemName || 'Item'),
+            quantity: Math.max(1, Math.trunc(Number(it.quantity) || 1)),
+            unitPrice: roundCurrency(Number(it.unitPrice) || 0),
+            lineTotal: roundCurrency(Number(it.lineTotal) || 0),
+            ...(typeof it.unitLabel === 'string' && it.unitLabel.trim()
+              ? { unitLabel: it.unitLabel.trim() }
+              : {}),
+            ...(Number.isFinite(factor) && factor > 0 ? { conversionFactor: factor } : {}),
+            ...(Number.isFinite(baseQty) && baseQty > 0 ? { baseQuantity: baseQty } : {}),
+            selectedAddons: parseSelectedAddonSnapshots(it.selectedAddons),
+            itemNote: String(it.itemNote || ''),
+          };
+        })
     : [];
 
   const statusHistory: OnlineOrderStatusEvent[] = Array.isArray(o.statusHistory)
@@ -2593,7 +2784,9 @@ export function mapInventoryMovementRow(
     rawType === 'adjustment_out' ||
     rawType === 'inventory_adjustment' ||
     rawType === 'return_in' ||
-    rawType === 'combo_consumption'
+    rawType === 'combo_consumption' ||
+    rawType === 'sale_exit' ||
+    rawType === 'sale_return'
       ? rawType
       : 'manual_entry';
 

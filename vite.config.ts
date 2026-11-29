@@ -21,6 +21,9 @@ export default defineConfig(() => {
           'sw-notifications.js',
           'sounds/mgw-new-order.wav',
           'icon-cardapio.svg',
+          'cardapio-192x192.png',
+          'cardapio-512x512.png',
+          'apple-touch-icon-cardapio.png',
           'manifest-cardapio.webmanifest',
         ],
         manifest: {

@@ -58,6 +58,14 @@ export interface SegmentNomenclature {
   itemPluralLabel: string;
 }
 
+export interface SegmentAdminDescriptor {
+  pluralLabel: string;
+  adminSummary: string;
+  usageHighlights: readonly ('products' | 'combos' | 'sales' | 'online_orders' | 'inventory')[];
+  allowAdminSegmentReassignment: false;
+  segmentLockExplanation: string;
+}
+
 export interface SegmentConfig {
   id: BusinessSegment;
   displayName: string;
@@ -67,5 +75,6 @@ export interface SegmentConfig {
   operationalConfig: SegmentOperationalConfig;
   digitalMenuConfig: SegmentDigitalMenuConfig;
   nomenclature: SegmentNomenclature;
+  adminDescriptor: SegmentAdminDescriptor;
   extensions: Record<string, unknown>;
 }

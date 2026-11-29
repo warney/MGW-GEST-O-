@@ -188,13 +188,16 @@ export function computeSalesViewSummary(
         ? b.date.localeCompare(a.date)
         : b.createdAtMs - a.createdAtMs,
     );
-    const totalRevenue = roundCurrency(
-      sorted.reduce((acc, s) => acc + s.totalAmount, 0),
+    const activeSorted = sorted.filter(
+      (s) => !s.status || s.status === 'completed',
     );
-    const salesCount = sorted.length;
+    const totalRevenue = roundCurrency(
+      activeSorted.reduce((acc, s) => acc + s.totalAmount, 0),
+    );
+    const salesCount = activeSorted.length;
     const averageTicket =
       salesCount > 0 ? roundCurrency(totalRevenue / salesCount) : 0;
-    const totalXSaladas = sorted.reduce(
+    const totalXSaladas = activeSorted.reduce(
       (acc, s) => acc + getSaleXSaladaCount(s),
       0,
     );
@@ -215,8 +218,8 @@ export function computeSalesViewSummary(
       revenueDeltaPct: null,
       averageTicketDeltaPct: null,
       salesCountDeltaPct: null,
-      dailySeries: buildDailySalesPoints(sorted, minDate, maxDate),
-      paymentBreakdown: computePaymentMethodBreakdown(sorted),
+      dailySeries: buildDailySalesPoints(activeSorted, minDate, maxDate),
+      paymentBreakdown: computePaymentMethodBreakdown(activeSorted),
     };
   }
 
@@ -229,8 +232,20 @@ export function computeSalesViewSummary(
     customEnd,
   );
 
+  const allSalesInRange = sales
+    .filter(
+      (s) =>
+        s.date >= reportSummary.range.start && s.date <= reportSummary.range.end,
+    )
+    .sort((a, b) =>
+      b.date !== a.date
+        ? b.date.localeCompare(a.date)
+        : b.createdAtMs - a.createdAtMs,
+    );
+
   const prevSales = sales.filter(
     (s) =>
+      (!s.status || s.status === 'completed') &&
       s.date >= reportSummary.range.prevStart &&
       s.date <= reportSummary.range.prevEnd,
   );
@@ -246,7 +261,7 @@ export function computeSalesViewSummary(
     comparisonHint: optionMeta.comparisonHint,
     rangeStart: reportSummary.range.start,
     rangeEnd: reportSummary.range.end,
-    filteredSales: reportSummary.filteredSales,
+    filteredSales: allSalesInRange,
     totalRevenue: reportSummary.totalRevenue,
     averageTicket: reportSummary.averageTicket,
     salesCount: reportSummary.salesCount,

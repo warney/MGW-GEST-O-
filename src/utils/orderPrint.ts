@@ -37,6 +37,9 @@ export interface PrintableOrderItem {
   unitPrice: number;
   lineTotal: number;
   itemNote: string;
+  unitLabel?: string;
+  conversionFactor?: number;
+  baseQuantity?: number;
   selectedAddons?: PrintableOrderAddonGroup[];
 }
 
@@ -120,6 +123,45 @@ export interface PrintableOrderDocument {
   lines: PrintableOrderLine[];
 }
 
+export function formatOnlineOrderItemsForPrint(
+  items: Array<{
+    id: string;
+    itemKind?: 'product' | 'combo';
+    itemName: string;
+    quantity: number;
+    unitPrice: number;
+    lineTotal: number;
+    itemNote: string;
+    unitLabel?: string;
+    conversionFactor?: number;
+    baseQuantity?: number;
+    selectedAddons?: PrintableOrderAddonGroup[];
+  }>,
+): PrintableOrderItem[] {
+  return items.map((item) => {
+    const factor = Number(item.conversionFactor ?? 1);
+    const label = (item.unitLabel || '').trim();
+    const unitSuffix =
+      item.itemKind === 'product' &&
+      label &&
+      (factor > 1 || (label !== 'unidade' && label !== 'combo'))
+        ? ` (${label})`
+        : '';
+    return {
+      id: item.id,
+      itemName: `${item.itemName}${unitSuffix}`,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      lineTotal: item.lineTotal,
+      itemNote: item.itemNote,
+      unitLabel: item.unitLabel,
+      conversionFactor: item.conversionFactor,
+      baseQuantity: item.baseQuantity,
+      selectedAddons: item.selectedAddons,
+    };
+  });
+}
+
 export function fromOnlineOrderRecord(
   order: OnlineOrderRecord,
   storeMeta: { storeName: string; storePhone?: string; storeAddress?: string },
@@ -136,7 +178,7 @@ export function fromOnlineOrderRecord(
     totalAmount: order.totalAmount,
     customerNote: order.customerNote,
     createdAtMs: order.createdAtMs,
-    items: order.items,
+    items: formatOnlineOrderItemsForPrint(order.items),
     customerName: order.customerName,
     customerPhone: order.customerPhone,
     deliveryAddress: order.deliveryAddress,
@@ -162,7 +204,7 @@ export function fromPublicTrackingRecord(
     totalAmount: order.totalAmount,
     customerNote: order.customerNote,
     createdAtMs: order.createdAtMs,
-    items: order.items,
+    items: formatOnlineOrderItemsForPrint(order.items),
     customerName: order.customerName,
     deliveryAddress: order.deliveryAddress,
     deliveryReference: order.deliveryReference,
@@ -177,16 +219,25 @@ export function fromSaleRecord(
   storeMeta: { storeName: string; storePhone?: string; storeAddress?: string },
 ): PrintableOrderSource {
   const deliveryFee = roundCurrency(Math.max(0, Number(sale.deliveryFee || 0)));
+  const discountAmount = roundCurrency(Math.max(0, Number(sale.discountAmount || 0)));
   const items: PrintableOrderItem[] =
     sale.items && sale.items.length > 0
-      ? sale.items.map((item, idx) => ({
-          id: `${item.refId || 'item'}-${idx}`,
-          itemName: item.name,
-          quantity: Math.max(1, Math.trunc(item.quantity || 1)),
-          unitPrice: roundCurrency(item.unitPrice),
-          lineTotal: roundCurrency(item.lineTotal),
-          itemNote: '',
-        }))
+      ? sale.items.map((item, idx) => {
+          const unitSuffix =
+            item.kind === 'product' &&
+            item.unitLabel &&
+            ((item.conversionFactor ?? 1) > 1 || item.unitLabel !== 'unidade')
+              ? ` (${item.unitLabel})`
+              : '';
+          return {
+            id: `${item.refId || 'item'}-${idx}`,
+            itemName: `${item.name}${unitSuffix}`,
+            quantity: Math.max(1, Math.trunc(item.quantity || 1)),
+            unitPrice: roundCurrency(item.unitPrice),
+            lineTotal: roundCurrency(item.lineTotal),
+            itemNote: '',
+          };
+        })
       : [
           {
             id: `legacy-${sale.id}`,
@@ -205,17 +256,24 @@ export function fromSaleRecord(
   const itemsSubtotal = roundCurrency(
     items.reduce((acc, item) => acc + item.lineTotal, 0),
   );
+  const resolvedSubtotal =
+    typeof sale.subtotalAmount === 'number' && sale.subtotalAmount > 0
+      ? roundCurrency(sale.subtotalAmount)
+      : itemsSubtotal > 0
+        ? itemsSubtotal
+        : roundCurrency(sale.totalAmount);
 
   return {
     id: sale.id,
     documentKind: 'quick_sale',
     orderNumber: sale.onlineOrderNumber ?? 0,
-    status: 'completed',
+    status: sale.status === 'cancelled' ? 'cancelled' : 'completed',
     fulfillmentType: 'pickup',
     paymentMethod: normalizePaymentMethod(sale.paymentMethod),
     changeFor: null,
-    subtotalAmount: itemsSubtotal > 0 ? itemsSubtotal : roundCurrency(sale.totalAmount),
+    subtotalAmount: resolvedSubtotal,
     deliveryFee,
+    discountAmount,
     totalAmount: roundCurrency(sale.totalAmount),
     customerNote: sale.note || '',
     saleDate: sale.date,

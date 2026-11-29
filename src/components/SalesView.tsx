@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowDownRight,
   ArrowUpRight,
+  Ban,
   Calendar,
   ChevronDown,
   ChevronLeft,
@@ -14,6 +15,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   ShoppingCart,
   Trash2,
@@ -21,10 +23,14 @@ import {
   X,
 } from 'lucide-react';
 import {
+  type AdegaSaleMutationResult,
+  type AdegaSaleReversalInput,
   normalizePaymentMethod,
   PAYMENT_METHODS,
   type SaleRecord,
+  type SaleStatus,
 } from '../types/finance';
+import type { BusinessSegment } from '../types/segments';
 import {
   addDays,
   formatCurrencyBRL,
@@ -37,6 +43,11 @@ import {
   getSaleXSaladaCount,
   hasSaleCustomerDetails,
 } from '../utils/finance';
+import {
+  getSaleStatusBadgeSpec,
+  normalizeSaleStatus,
+} from '../utils/adegaSales';
+import { formatStockQty } from '../utils/inventory';
 import {
   buildSalesCsvContent,
   computeSalesViewSummary,
@@ -57,18 +68,23 @@ import { OrderPrintModal } from './OrderPrintModal';
 
 interface SalesViewProps {
   sales: SaleRecord[];
+  businessSegment?: BusinessSegment;
   establishmentName?: string;
   storePhone?: string;
   storeAddress?: string;
   canCreateSales?: boolean;
   canEditSales?: boolean;
   canDeleteSales?: boolean;
+  canReverseAdegaSales?: boolean;
   isLoading?: boolean;
   errorMessage?: string | null;
   onRetry?: () => void;
   onOpenNewSale: () => void;
   onEditSale: (sale: SaleRecord) => void;
   onDeleteSale: (saleId: string) => Promise<void>;
+  onReverseAdegaSale?: (
+    input: AdegaSaleReversalInput,
+  ) => Promise<AdegaSaleMutationResult | void>;
   onPrintSale?: (sale: SaleRecord) => void;
 }
 
@@ -135,18 +151,200 @@ function SalesSkeleton() {
   );
 }
 
+function AdegaSaleReversalDialog({
+  target,
+  isSubmitting,
+  error,
+  onClose,
+  onConfirm,
+}: {
+  target: { sale: SaleRecord; action: 'cancel' | 'refund' } | null;
+  isSubmitting: boolean;
+  error: string | null;
+  onClose: () => void;
+  onConfirm: (saleId: string, action: 'cancel' | 'refund', reason: string) => Promise<void>;
+}) {
+  const [action, setAction] = useState<'cancel' | 'refund'>('cancel');
+  const [reason, setReason] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!target) return;
+    setAction(target.action);
+    setReason('');
+    setLocalError(null);
+  }, [target]);
+
+  if (!target || typeof document === 'undefined') return null;
+
+  const isRefund = action === 'refund';
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="adega-reversal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+      className="no-print fixed inset-0 z-[60] bg-[#172033]/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+    >
+      <div className="w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.18)] overflow-hidden">
+        <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-start justify-between gap-3">
+          <div>
+            <h3
+              id="adega-reversal-title"
+              className="text-base font-extrabold text-[#172033]"
+            >
+              {isRefund ? 'Estornar Venda da Adega' : 'Cancelar Venda da Adega'}
+            </h3>
+            <p className="text-xs text-[#778094] mt-0.5">
+              {formatSaleItemsSummary(target.sale)} ·{' '}
+              {formatCurrencyBRL(target.sale.totalAmount)}
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            aria-label="Fechar janela de cancelamento ou estorno"
+            className="w-9 h-9 rounded-xl border border-[#E8EAF0] text-[#778094] hover:text-[#172033] flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </header>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const clean = reason.trim();
+            if (clean.length < 3) {
+              setLocalError('Informe o motivo (mínimo de 3 caracteres).');
+              return;
+            }
+            setLocalError(null);
+            void onConfirm(target.sale.id, action, clean);
+          }}
+          className="p-5 space-y-4"
+        >
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'cancel', label: 'Cancelar Venda' },
+                { id: 'refund', label: 'Estornar Venda' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setAction(opt.id)}
+                className={`min-h-[40px] px-3 rounded-xl text-xs font-bold border cursor-pointer transition-colors ${
+                  action === opt.id
+                    ? opt.id === 'refund'
+                      ? 'bg-amber-50 border-[#F5B900] text-[#B45309]'
+                      : 'bg-red-50 border-[#FECACA] text-[#DC2626]'
+                    : 'bg-[#F7F8FC] border-[#E8EAF0] text-[#4B5563]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] p-3 text-xs text-[#4B5563] space-y-1">
+            <p className="font-bold text-[#172033]">
+              O que acontece ao confirmar:
+            </p>
+            <p>
+              • A venda permanece registrada no histórico com status{' '}
+              <strong>{isRefund ? 'Estornada' : 'Cancelada'}</strong> e sai dos totais financeiros.
+            </p>
+            <p>
+              • As quantidades exatas baixadas (incluindo embalagens e componentes de combos) serão devolvidas ao estoque automaticamente.
+            </p>
+          </div>
+
+          <div>
+            <label
+              htmlFor="adega-reversal-reason"
+              className="block text-xs font-semibold text-[#4B5563] mb-1.5"
+            >
+              Motivo do {isRefund ? 'estorno' : 'cancelamento'} *
+            </label>
+            <textarea
+              id="adega-reversal-reason"
+              rows={3}
+              maxLength={300}
+              required
+              placeholder="Ex.: Cliente desistiu antes da entrega / cobrança duplicada..."
+              value={reason}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (localError) setLocalError(null);
+              }}
+              className="w-full p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB] focus:border-[#F5B900] focus:outline-none text-xs sm:text-sm text-[#111827]"
+            />
+          </div>
+
+          {(localError || error) && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs font-medium text-[#B91C1C]"
+            >
+              {localError || error}
+            </div>
+          )}
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onClose}
+              className="flex-1 min-h-[44px] px-4 rounded-xl border border-[#E8EAF0] text-xs sm:text-sm font-semibold text-[#4B5563] cursor-pointer"
+            >
+              Voltar
+            </button>
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={`flex-1 min-h-[44px] px-4 rounded-xl text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-55 ${
+                isRefund
+                  ? 'bg-[#D97706] hover:bg-[#B45309]'
+                  : 'bg-[#DC2626] hover:bg-[#B91C1C]'
+              }`}
+            >
+              {isSubmitting
+                ? 'Processando devolução...'
+                : isRefund
+                  ? 'Confirmar Estorno'
+                  : 'Confirmar Cancelamento'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function SaleDetailsDialog({
   sale,
+  isAdega,
   canEditSales,
+  canReverseAdegaSales,
   onClose,
   onEdit,
   onPrint,
+  onOpenReversal,
 }: {
   sale: SaleRecord | null;
+  isAdega: boolean;
   canEditSales: boolean;
+  canReverseAdegaSales: boolean;
   onClose: () => void;
   onEdit: (sale: SaleRecord) => void;
   onPrint: (sale: SaleRecord) => void;
+  onOpenReversal?: (sale: SaleRecord, action: 'cancel' | 'refund') => void;
 }) {
   useEffect(() => {
     if (!sale) return;
@@ -163,6 +361,12 @@ function SaleDetailsDialog({
   const origin = getSaleOrigin(sale);
   const hasCustomer = hasSaleCustomerDetails(sale);
   const customerAddressLine = formatSaleCustomerAddressLine(sale);
+  const statusSpec = getSaleStatusBadgeSpec(sale.status);
+  const canReverseThisSale =
+    isAdega &&
+    canReverseAdegaSales &&
+    statusSpec.status === 'completed' &&
+    Boolean(onOpenReversal);
 
   return createPortal(
     <div
@@ -177,12 +381,21 @@ function SaleDetailsDialog({
       <div className="w-full sm:max-w-lg max-h-[90vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden">
         <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-start justify-between gap-3">
           <div>
-            <h3
-              id="sale-detail-title"
-              className="text-base font-extrabold text-[#172033]"
-            >
-              Detalhes da Venda
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3
+                id="sale-detail-title"
+                className="text-base font-extrabold text-[#172033]"
+              >
+                Detalhes da Venda
+              </h3>
+              {isAdega && (
+                <span
+                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold border ${statusSpec.badgeClass}`}
+                >
+                  {statusSpec.label}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-[#778094] mt-0.5 font-mono tabular-nums">
               {formatDateBR(sale.date)} ·{' '}
               {origin === 'online' ? 'Cardápio Online' : 'Venda Manual'}
@@ -212,10 +425,30 @@ function SaleDetailsDialog({
                   <div className="min-w-0">
                     <p className="font-semibold text-[#172033]">
                       {item.quantity}x {item.name}
+                      {isAdega && item.unitLabel && item.kind === 'product'
+                        ? ` (${item.unitLabel})`
+                        : ''}
                     </p>
                     <p className="text-[#778094] font-mono tabular-nums mt-0.5">
                       {formatCurrencyBRL(item.unitPrice)} cada
+                      {isAdega &&
+                      item.kind === 'product' &&
+                      typeof item.baseQuantity === 'number' &&
+                      item.baseQuantity > 0
+                        ? ` · Baixa base: ${formatStockQty(item.baseQuantity, 'un')}`
+                        : ''}
                     </p>
+                    {isAdega && item.kind === 'combo' && item.components.length > 0 && (
+                      <p className="text-[11px] text-[#4B5563] mt-1">
+                        Componentes:{' '}
+                        {item.components
+                          .map(
+                            (c) =>
+                              `${c.baseQuantity ?? c.totalQuantity ?? c.quantityPerUnit * item.quantity}x ${c.productName}`,
+                          )
+                          .join(' · ')}
+                      </p>
+                    )}
                   </div>
                   <span className="font-mono tabular-nums font-bold text-[#172033] shrink-0">
                     {formatCurrencyBRL(item.lineTotal)}
@@ -278,6 +511,25 @@ function SaleDetailsDialog({
               <span>Forma de pagamento</span>
               <span className="font-semibold text-[#172033]">{pm}</span>
             </div>
+            {isAdega &&
+              typeof sale.subtotalAmount === 'number' &&
+              typeof sale.discountAmount === 'number' &&
+              sale.discountAmount > 0 && (
+                <>
+                  <div className="flex items-center justify-between text-[#778094]">
+                    <span>Subtotal</span>
+                    <span className="font-mono tabular-nums text-[#172033]">
+                      {formatCurrencyBRL(sale.subtotalAmount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[#B45309]">
+                    <span>Desconto aplicado</span>
+                    <span className="font-mono tabular-nums">
+                      - {formatCurrencyBRL(sale.discountAmount)}
+                    </span>
+                  </div>
+                </>
+              )}
             {typeof sale.deliveryFee === 'number' && sale.deliveryFee > 0 && (
               <div className="flex items-center justify-between text-[#778094]">
                 <span>Taxa de entrega</span>
@@ -288,10 +540,40 @@ function SaleDetailsDialog({
             )}
             <div className="flex items-center justify-between text-sm font-extrabold text-[#172033] pt-2 border-t border-[#E8EAF0]">
               <span>Total da venda</span>
-              <span className="font-mono tabular-nums text-[#16A36A]">
+              <span
+                className={`font-mono tabular-nums ${
+                  statusSpec.status === 'completed'
+                    ? 'text-[#16A36A]'
+                    : 'line-through text-[#778094]'
+                }`}
+              >
                 {formatCurrencyBRL(sale.totalAmount)}
               </span>
             </div>
+            {isAdega && statusSpec.status === 'cancelled' && (
+              <div className="pt-2 border-t border-[#E8EAF0] text-[#B91C1C] space-y-0.5">
+                <p className="font-bold">Venda Cancelada</p>
+                {sale.cancelledReason && <p>Motivo: {sale.cancelledReason}</p>}
+                {sale.cancelledByEmail && (
+                  <p className="text-[11px] text-[#778094]">
+                    Por: {sale.cancelledByEmail}
+                    {sale.stockReturned ? ' · Estoque devolvido' : ''}
+                  </p>
+                )}
+              </div>
+            )}
+            {isAdega && statusSpec.status === 'refunded' && (
+              <div className="pt-2 border-t border-[#E8EAF0] text-[#B45309] space-y-0.5">
+                <p className="font-bold">Venda Estornada</p>
+                {sale.refundReason && <p>Motivo: {sale.refundReason}</p>}
+                {sale.refundedByEmail && (
+                  <p className="text-[11px] text-[#778094]">
+                    Por: {sale.refundedByEmail}
+                    {sale.stockReturned ? ' · Estoque devolvido' : ''}
+                  </p>
+                )}
+              </div>
+            )}
             {sale.note && (
               <p className="text-xs text-[#778094] pt-2 border-t border-[#E8EAF0]">
                 <span className="font-semibold text-[#172033]">Observação:</span>{' '}
@@ -313,7 +595,33 @@ function SaleDetailsDialog({
             <Printer className="w-3.5 h-3.5" />
             <span>Imprimir Nota</span>
           </button>
-          {canEditSales && (
+          {canReverseThisSale && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenReversal?.(sale, 'refund');
+                }}
+                className="min-h-[38px] px-3 rounded-xl border border-[#F5B900] bg-[#FFFBEB] text-xs font-bold text-[#B45309] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Estornar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenReversal?.(sale, 'cancel');
+                }}
+                className="min-h-[38px] px-3 rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-xs font-bold text-[#DC2626] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Ban className="w-3.5 h-3.5" />
+                <span>Cancelar</span>
+              </button>
+            </>
+          )}
+          {!isAdega && canEditSales && (
             <button
               type="button"
               onClick={() => {
@@ -338,20 +646,24 @@ function SaleDetailsDialog({
 
 export function SalesView({
   sales,
+  businessSegment,
   establishmentName = 'MGW Lanches',
   storePhone = '',
   storeAddress = '',
   canCreateSales = true,
   canEditSales = true,
   canDeleteSales = true,
+  canReverseAdegaSales = canEditSales,
   isLoading = false,
   errorMessage = null,
   onRetry,
   onOpenNewSale,
   onEditSale,
   onDeleteSale,
+  onReverseAdegaSale,
   onPrintSale,
 }: SalesViewProps) {
+  const isAdega = businessSegment === 'adega';
   const today = getLocalTodayDate();
 
   const [periodPreset, setPeriodPreset] =
@@ -364,6 +676,7 @@ export function SalesView({
   const [originFilter, setOriginFilter] = useState<
     'all' | 'manual' | 'online'
   >('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | SaleStatus>('all');
   const [dateFilter, setDateFilter] = useState<string>('');
   const [syncHistoryToPeriod, setSyncHistoryToPeriod] = useState(false);
   const [page, setPage] = useState(1);
@@ -372,6 +685,12 @@ export function SalesView({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [selectedSale, setSelectedSale] = useState<SaleRecord | null>(null);
   const [localPrintingSale, setLocalPrintingSale] = useState<SaleRecord | null>(null);
+  const [reversalTarget, setReversalTarget] = useState<{
+    sale: SaleRecord;
+    action: 'cancel' | 'refund';
+  } | null>(null);
+  const [reversalSubmitting, setReversalSubmitting] = useState(false);
+  const [reversalError, setReversalError] = useState<string | null>(null);
 
   function handleRequestPrint(sale: SaleRecord) {
     if (onPrintSale) {
@@ -416,8 +735,10 @@ export function SalesView({
     return historySourceSales.filter((s) => {
       const pm = normalizePaymentMethod(s.paymentMethod);
       const origin = getSaleOrigin(s);
+      const st = normalizeSaleStatus(s.status);
       if (paymentFilter !== 'all' && pm !== paymentFilter) return false;
       if (originFilter !== 'all' && origin !== originFilter) return false;
+      if (isAdega && statusFilter !== 'all' && st !== statusFilter) return false;
       if (dateFilter && s.date !== dateFilter) return false;
       if (q) {
         const originLabel = origin === 'online' ? 'cardápio online' : 'manual';
@@ -429,8 +750,10 @@ export function SalesView({
     });
   }, [
     historySourceSales,
+    isAdega,
     paymentFilter,
     originFilter,
+    statusFilter,
     dateFilter,
     searchTerm,
   ]);
@@ -446,6 +769,7 @@ export function SalesView({
     searchTerm,
     paymentFilter,
     originFilter,
+    statusFilter,
     dateFilter,
     syncHistoryToPeriod,
     periodPreset,
@@ -459,6 +783,32 @@ export function SalesView({
       setConfirmDeleteId(null);
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleConfirmReversal(
+    saleId: string,
+    action: 'cancel' | 'refund',
+    reason: string,
+  ) {
+    if (!onReverseAdegaSale || reversalSubmitting) return;
+    setReversalSubmitting(true);
+    setReversalError(null);
+    try {
+      await onReverseAdegaSale({
+        saleId,
+        action: action === 'refund' ? 'refunded' : 'cancelled',
+        reason,
+      });
+      setReversalTarget(null);
+    } catch (err) {
+      setReversalError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível cancelar ou estornar a venda.',
+      );
+    } finally {
+      setReversalSubmitting(false);
     }
   }
 
@@ -476,6 +826,7 @@ export function SalesView({
     dateFilter ||
       paymentFilter !== 'all' ||
       originFilter !== 'all' ||
+      (isAdega && statusFilter !== 'all') ||
       searchTerm ||
       syncHistoryToPeriod,
   );
@@ -810,6 +1161,22 @@ export function SalesView({
                 <option value="online">Cardápio Online</option>
               </select>
 
+              {isAdega && (
+                <select
+                  aria-label="Filtrar por status da venda"
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as 'all' | SaleStatus)
+                  }
+                  className="mgw-input w-full sm:!w-auto max-w-full !min-h-[40px] !text-xs sm:!text-[13px]"
+                >
+                  <option value="all">Todos os status</option>
+                  <option value="completed">Concluídas</option>
+                  <option value="cancelled">Canceladas</option>
+                  <option value="refunded">Estornadas</option>
+                </select>
+              )}
+
               <input
                 type="date"
                 aria-label="Filtrar por data"
@@ -825,6 +1192,7 @@ export function SalesView({
                     setSearchTerm('');
                     setPaymentFilter('all');
                     setOriginFilter('all');
+                    setStatusFilter('all');
                     setDateFilter('');
                     setSyncHistoryToPeriod(false);
                   }}
@@ -869,6 +1237,12 @@ export function SalesView({
                 const pm = normalizePaymentMethod(sale.paymentMethod);
                 const origin = getSaleOrigin(sale);
                 const summaryText = formatSaleItemsSummary(sale);
+                const statusSpec = getSaleStatusBadgeSpec(sale.status);
+                const canReverseRow =
+                  isAdega &&
+                  canReverseAdegaSales &&
+                  Boolean(onReverseAdegaSale) &&
+                  statusSpec.status === 'completed';
 
                 return (
                   <div
@@ -880,6 +1254,13 @@ export function SalesView({
                         <span className="text-sm font-bold text-[#172033] truncate max-w-full">
                           {summaryText}
                         </span>
+                        {isAdega && (
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${statusSpec.badgeClass}`}
+                          >
+                            {statusSpec.label}
+                          </span>
+                        )}
                         <span
                           className="text-xs text-[#778094]"
                           aria-hidden="true"
@@ -915,23 +1296,49 @@ export function SalesView({
                         </span>
                       </div>
                       <p className="text-xs text-[#778094] font-mono tabular-nums truncate">
-                        {xCount} X-Salada{xCount === 1 ? '' : 's'}
-                        {combosCount > 0
-                          ? ` · ${combosCount} combo${
-                              combosCount === 1 ? '' : 's'
-                            }`
-                          : ''}
+                        {isAdega ? (
+                          <>
+                            {sale.items?.length ?? 1}{' '}
+                            {(sale.items?.length ?? 1) === 1 ? 'linha' : 'linhas'}
+                            {combosCount > 0
+                              ? ` · ${combosCount} combo${combosCount === 1 ? '' : 's'}`
+                              : ''}
+                            {typeof sale.discountAmount === 'number' &&
+                            sale.discountAmount > 0
+                              ? ` · Desc: ${formatCurrencyBRL(sale.discountAmount)}`
+                              : ''}
+                            {sale.stockDeducted && !sale.stockReturned
+                              ? ' · Estoque baixado'
+                              : ''}
+                            {sale.stockReturned ? ' · Estoque devolvido' : ''}
+                          </>
+                        ) : (
+                          <>
+                            {xCount} X-Salada{xCount === 1 ? '' : 's'}
+                            {combosCount > 0
+                              ? ` · ${combosCount} combo${
+                                  combosCount === 1 ? '' : 's'
+                                }`
+                              : ''}
+                          </>
+                        )}
                         {sale.customerName ? ` · Cliente: ${sale.customerName}` : ''}
                         {sale.note ? ` · ${sale.note}` : ''}
                       </p>
                     </div>
 
                     <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
-                      <span className="text-sm sm:text-base font-extrabold text-[#16A36A] font-mono tabular-nums">
+                      <span
+                        className={`text-sm sm:text-base font-extrabold font-mono tabular-nums ${
+                          !isAdega || statusSpec.status === 'completed'
+                            ? 'text-[#16A36A]'
+                            : 'line-through text-[#778094]'
+                        }`}
+                      >
                         {formatCurrencyBRL(sale.totalAmount)}
                       </span>
 
-                      {canDeleteSales && confirmDeleteId === sale.id ? (
+                      {!isAdega && canDeleteSales && confirmDeleteId === sale.id ? (
                         <div className="flex items-center gap-1.5">
                           <button
                             type="button"
@@ -968,7 +1375,35 @@ export function SalesView({
                           >
                             <Eye className="w-4 h-4" />
                           </button>
-                          {canEditSales && (
+                          {canReverseRow && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReversalError(null);
+                                  setReversalTarget({ sale, action: 'refund' });
+                                }}
+                                aria-label={`Estornar venda ${summaryText} em ${formatDateBR(sale.date)}`}
+                                title="Estornar venda e devolver estoque"
+                                className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E8EAF0] hover:border-[#F5B900] flex items-center justify-center text-[#778094] hover:text-[#B45309] transition-colors cursor-pointer"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setReversalError(null);
+                                  setReversalTarget({ sale, action: 'cancel' });
+                                }}
+                                aria-label={`Cancelar venda ${summaryText} em ${formatDateBR(sale.date)}`}
+                                title="Cancelar venda e devolver estoque"
+                                className="min-w-[40px] min-h-[40px] rounded-xl border border-[#E8EAF0] hover:border-[#FECACA] flex items-center justify-center text-[#778094] hover:text-[#DC2626] transition-colors cursor-pointer"
+                              >
+                                <Ban className="w-4 h-4" />
+                              </button>
+                            </>
+                          )}
+                          {!isAdega && canEditSales && (
                             <button
                               type="button"
                               onClick={() => onEditSale(sale)}
@@ -978,7 +1413,7 @@ export function SalesView({
                               <Pencil className="w-4 h-4" />
                             </button>
                           )}
-                          {canDeleteSales && (
+                          {!isAdega && canDeleteSales && (
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteId(sale.id)}
@@ -1046,10 +1481,29 @@ export function SalesView({
 
       <SaleDetailsDialog
         sale={selectedSale}
+        isAdega={isAdega}
         canEditSales={canEditSales}
+        canReverseAdegaSales={Boolean(canReverseAdegaSales && onReverseAdegaSale)}
         onClose={() => setSelectedSale(null)}
         onEdit={onEditSale}
         onPrint={handleRequestPrint}
+        onOpenReversal={(sale, action) => {
+          setReversalError(null);
+          setReversalTarget({ sale, action });
+        }}
+      />
+
+      <AdegaSaleReversalDialog
+        target={reversalTarget}
+        isSubmitting={reversalSubmitting}
+        error={reversalError}
+        onClose={() => {
+          if (!reversalSubmitting) {
+            setReversalTarget(null);
+            setReversalError(null);
+          }
+        }}
+        onConfirm={handleConfirmReversal}
       />
 
       {localPrintingSale && (

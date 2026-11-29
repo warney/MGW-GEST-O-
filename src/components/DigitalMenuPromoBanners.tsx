@@ -54,7 +54,7 @@ export function PublicMenuPromoCarousel({
       const { data, error } = await getSupabaseClient().rpc('get_public_menu_promo_banners', { p_slug: slug });
       if (!alive || error || !Array.isArray(data)) return;
       const rows = data.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
-      setBanners(rows.map((row) => ({
+      setBanners(rows.map((row): PublicPromoBanner => ({
         id: String(row.id || ''),
         imageUrl: String(row.imageUrl || ''),
         zoom: Math.min(2.5, Math.max(1, Number(row.zoom) || 1)),

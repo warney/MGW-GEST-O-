@@ -3,33 +3,47 @@ import {
   Archive,
   ArrowUpRight,
   Building2,
+  CalendarClock,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
   Globe,
   LifeBuoy,
+  Lock,
   PauseCircle,
   PlayCircle,
+  RotateCcw,
   Search,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
   UserCheck,
   UserX,
   Users,
+  X,
 } from 'lucide-react';
 import { PendingIntegrationBanner } from '../components/PendingIntegrationBanner';
 import { ReasonConfirmModal } from '../components/ReasonConfirmModal';
+import { SegmentIndicator } from '../components/SegmentIndicator';
 import { StatusIndicator } from '../components/StatusIndicator';
 import {
   fetchEstablishmentDetail,
   fetchEstablishmentMembers,
   fetchEstablishments,
   isPendingMigrationError,
+  manageSubscription,
+  manageSubscriptionExpiry,
   setEstablishmentStatus,
   setMemberActiveStatus,
   type EstablishmentMemberDetail,
 } from '../services/adminApi';
 import {
+  computeCreatedDateRange,
   filterEstablishments,
+  resolveNextRenewalAt,
+  type EstablishmentCreatedPeriodFilter,
   type EstablishmentMenuFilter,
   type EstablishmentOnboardingFilter,
   type EstablishmentSubscriptionFilter,
@@ -37,12 +51,17 @@ import {
 import { exportEstablishmentsToExcel } from '../services/exportReports';
 import {
   canAccessModule,
+  canManageSubscriptions,
   canMutateTenantsOrPlans,
   canReplySupportTickets,
   formatCurrencyCents,
   formatDateBr,
   formatDateTimeBr,
 } from '../services/rbac';
+import {
+  getRegisteredSegmentDescriptors,
+  getSegmentDescriptor,
+} from '../services/segmentRegistry';
 import type {
   AdminModuleId,
   EstablishmentDetailResponse,
@@ -57,6 +76,8 @@ interface EstablishmentsViewProps {
   refreshTrigger: number;
   focusedTenantId?: string | null;
   onFocusedTenantConsumed?: () => void;
+  focusedSegmentFilter?: string | null;
+  onFocusedSegmentConsumed?: () => void;
   onNavigate?: (moduleId: AdminModuleId) => void;
   onOpenTicketForTenant?: (tenantId: string) => void;
 }
@@ -70,13 +91,20 @@ export function EstablishmentsView({
   refreshTrigger,
   focusedTenantId,
   onFocusedTenantConsumed,
+  focusedSegmentFilter,
+  onFocusedSegmentConsumed,
   onNavigate,
   onOpenTicketForTenant,
 }: EstablishmentsViewProps) {
   const [search, setSearch] = useState('');
+  const [segmentFilter, setSegmentFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [subscriptionFilter, setSubscriptionFilter] =
     useState<EstablishmentSubscriptionFilter>('all');
+  const [createdPeriodFilter, setCreatedPeriodFilter] =
+    useState<EstablishmentCreatedPeriodFilter>('all');
+  const [customFromDate, setCustomFromDate] = useState('');
+  const [customToDate, setCustomToDate] = useState('');
   const [menuFilter, setMenuFilter] = useState<EstablishmentMenuFilter>('all');
   const [onboardingFilter, setOnboardingFilter] =
     useState<EstablishmentOnboardingFilter>('all');
@@ -105,11 +133,60 @@ export function EstablishmentsView({
     nextActive: boolean;
   } | null>(null);
 
-  const loadData = async (q = search, s = statusFilter, targetPage = page) => {
+  const [pendingSubAction, setPendingSubAction] = useState<{
+    tenant: EstablishmentRecord;
+    action:
+      | 'extend_trial'
+      | 'grant_exempt'
+      | 'revoke_exempt'
+      | 'activate_manual'
+      | 'suspend_nonpayment'
+      | 'reactivate_tenant';
+    title: string;
+    description: string;
+    tone: 'warning' | 'danger' | 'accent';
+  } | null>(null);
+
+  const [expiryEditor, setExpiryEditor] = useState<{
+    tenant: EstablishmentRecord;
+    mode: 'extend' | 'set' | 'expire';
+    duration: string;
+    unit: 'days' | 'months' | 'years';
+    expiresAt: string;
+    reason: string;
+  } | null>(null);
+  const [savingExpiry, setSavingExpiry] = useState(false);
+  const [expiryModalError, setExpiryModalError] = useState<string | null>(null);
+
+  const createdRange = useMemo(
+    () => computeCreatedDateRange(createdPeriodFilter, customFromDate, customToDate),
+    [createdPeriodFilter, customFromDate, customToDate],
+  );
+
+  useEffect(() => {
+    if (!focusedSegmentFilter) return;
+    setSegmentFilter(focusedSegmentFilter);
+    setPage(0);
+    onFocusedSegmentConsumed?.();
+  }, [focusedSegmentFilter, onFocusedSegmentConsumed]);
+
+  const loadData = async (
+    q = search,
+    s = statusFilter,
+    seg = segmentFilter,
+    sub = subscriptionFilter,
+    range = createdRange,
+    targetPage = page,
+  ) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchEstablishments(q, s, PAGE_SIZE, targetPage * PAGE_SIZE);
+      const res = await fetchEstablishments(q, s, PAGE_SIZE, targetPage * PAGE_SIZE, {
+        segment: seg,
+        subscriptionStatus: sub,
+        createdFrom: range.fromIso,
+        createdTo: range.toIso,
+      });
       setItems(res.items);
       setTotal(res.total);
       setSelectedTenant((prev) => {
@@ -128,8 +205,15 @@ export function EstablishmentsView({
   };
 
   useEffect(() => {
-    void loadData(search, statusFilter, page);
-  }, [refreshTrigger, statusFilter, page]);
+    void loadData(
+      search,
+      statusFilter,
+      segmentFilter,
+      subscriptionFilter,
+      createdRange,
+      page,
+    );
+  }, [refreshTrigger, statusFilter, segmentFilter, subscriptionFilter, createdRange, page]);
 
   useEffect(() => {
     if (!focusedTenantId) return;
@@ -192,18 +276,44 @@ export function EstablishmentsView({
     };
   }, [selectedTenant?.id, refreshTrigger]);
 
+  const registeredSegments = useMemo(
+    () => getRegisteredSegmentDescriptors(items.map((item) => item.business_segment)),
+    [items],
+  );
+
   const visibleItems = useMemo(
     () =>
       filterEstablishments(items, {
+        segmentFilter,
+        statusFilter,
         subscriptionFilter,
         menuFilter,
         onboardingFilter,
+        createdFrom: createdRange.fromIso,
+        createdTo: createdRange.toIso,
+        searchQuery: search,
       }),
-    [items, subscriptionFilter, menuFilter, onboardingFilter],
+    [
+      items,
+      segmentFilter,
+      statusFilter,
+      subscriptionFilter,
+      menuFilter,
+      onboardingFilter,
+      createdRange,
+      search,
+    ],
   );
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const canMutate = canMutateTenantsOrPlans(role);
+  const canEditSubs = canManageSubscriptions(role);
+
+  const detailTenant = tenantDetail?.establishment ?? selectedTenant;
+  const detailSegmentDescriptor = detailTenant
+    ? getSegmentDescriptor(detailTenant.business_segment)
+    : null;
+  const detailNextRenewal = detailTenant ? resolveNextRenewalAt(detailTenant) : null;
 
   if (error && isPendingMigrationError(error)) {
     return (
@@ -211,14 +321,23 @@ export function EstablishmentsView({
         <div>
           <h1 className="text-xl font-bold text-slate-900">Estabelecimentos (Tenants)</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Controle multi-tenant, proprietários, situação operacional e cardápio digital.
+            Controle multi-segmento, responsáveis, assinaturas e cardápio digital.
           </p>
         </div>
         <PendingIntegrationBanner
           moduleName="Gestão de Estabelecimentos"
           requiredRpc="admin_list_establishments()"
           detail={error instanceof Error ? error.message : String(error)}
-          onRetry={() => void loadData(search, statusFilter, page)}
+          onRetry={() =>
+            void loadData(
+              search,
+              statusFilter,
+              segmentFilter,
+              subscriptionFilter,
+              createdRange,
+              page,
+            )
+          }
         />
       </div>
     );
@@ -234,14 +353,31 @@ export function EstablishmentsView({
     }
   };
 
+  const refreshSelectedDetail = async (tenantId: string) => {
+    const detail = await fetchEstablishmentDetail(tenantId).catch(() => null);
+    if (detail) {
+      setTenantDetail(detail);
+      setSelectedTenant(detail.establishment);
+    }
+  };
+
+  const hasActiveFilters =
+    statusFilter !== 'all' ||
+    segmentFilter !== 'all' ||
+    subscriptionFilter !== 'all' ||
+    createdPeriodFilter !== 'all' ||
+    menuFilter !== 'all' ||
+    onboardingFilter !== 'all' ||
+    search.trim() !== '';
+
   return (
     <div className="space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900">Estabelecimentos (Tenants)</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Controle multi-tenant de lojas, equipe, operação e cardápio digital ({total} registros
-            totais · {visibleItems.length} visíveis).
+            Gestão multi-segmento de lojas, responsáveis, assinaturas, trials e cardápio digital (
+            {total} registros totais · {visibleItems.length} visíveis).
           </p>
         </div>
 
@@ -250,7 +386,14 @@ export function EstablishmentsView({
             onSubmit={(e) => {
               e.preventDefault();
               setPage(0);
-              void loadData(search, statusFilter, 0);
+              void loadData(
+                search,
+                statusFilter,
+                segmentFilter,
+                subscriptionFilter,
+                createdRange,
+                0,
+              );
             }}
             className="flex items-center gap-2"
           >
@@ -260,8 +403,8 @@ export function EstablishmentsView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Nome, slug ou e-mail..."
-                className="w-56 rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+                placeholder="Nome, responsável, e-mail ou slug..."
+                className="w-64 rounded-lg border border-slate-200 bg-white pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
               />
             </div>
             <button
@@ -285,89 +428,185 @@ export function EstablishmentsView({
       </div>
 
       {/* Filters Toolbar */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
-            {[
-              { id: 'all', label: 'Todos' },
-              { id: 'active', label: 'Ativos' },
-              { id: 'suspended', label: 'Suspensos' },
-              { id: 'archived', label: 'Arquivados' },
-            ].map((tab) => (
+      <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Segment Filter */}
+            <div
+              className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs"
+              role="group"
+              aria-label="Filtrar estabelecimentos por segmento"
+            >
               <button
-                key={tab.id}
                 type="button"
                 onClick={() => {
                   setPage(0);
-                  setStatusFilter(tab.id);
+                  setSegmentFilter('all');
                 }}
                 className={`rounded px-2.5 py-1 font-medium cursor-pointer whitespace-nowrap ${
-                  statusFilter === tab.id
-                    ? 'bg-[#F5B731] text-slate-900'
+                  segmentFilter === 'all'
+                    ? 'bg-slate-900 text-white'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {tab.label}
+                Todos segmentos
               </button>
-            ))}
+              {registeredSegments.map((seg) => (
+                <button
+                  key={seg.id}
+                  type="button"
+                  onClick={() => {
+                    setPage(0);
+                    setSegmentFilter(seg.id);
+                  }}
+                  className={`rounded px-2.5 py-1 font-medium cursor-pointer whitespace-nowrap ${
+                    segmentFilter === seg.id
+                      ? 'bg-[#F5B731] text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {seg.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Account Status Filter */}
+            <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs">
+              {[
+                { id: 'all', label: 'Todas contas' },
+                { id: 'active', label: 'Ativas' },
+                { id: 'suspended', label: 'Suspensas' },
+                { id: 'archived', label: 'Arquivadas' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setPage(0);
+                    setStatusFilter(tab.id);
+                  }}
+                  className={`rounded px-2.5 py-1 font-medium cursor-pointer whitespace-nowrap ${
+                    statusFilter === tab.id
+                      ? 'bg-[#F5B731] text-slate-900'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={subscriptionFilter}
+              onChange={(e) => {
+                setPage(0);
+                setSubscriptionFilter(e.target.value as EstablishmentSubscriptionFilter);
+              }}
+              aria-label="Filtrar por situação da assinatura"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+            >
+              <option value="all">Assinatura: Todas</option>
+              <option value="trialing">Em Trial</option>
+              <option value="paid">Ativas / Pagas</option>
+              <option value="exempt">Fundadores / Isentas</option>
+              <option value="past_due">Pendente / Carência</option>
+              <option value="expired">Expiradas</option>
+              <option value="cancelled">Canceladas</option>
+              <option value="suspended">Suspensas</option>
+              <option value="blocked">Bloqueadas (Geral)</option>
+            </select>
+
+            <select
+              value={createdPeriodFilter}
+              onChange={(e) => {
+                setPage(0);
+                setCreatedPeriodFilter(e.target.value as EstablishmentCreatedPeriodFilter);
+              }}
+              aria-label="Filtrar por período de cadastro"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+            >
+              <option value="all">Cadastro: Todo período</option>
+              <option value="7d">Últimos 7 dias</option>
+              <option value="30d">Últimos 30 dias</option>
+              <option value="month">Mês atual</option>
+              <option value="90d">Últimos 90 dias</option>
+              <option value="custom">Período personalizado</option>
+            </select>
+
+            <select
+              value={menuFilter}
+              onChange={(e) => setMenuFilter(e.target.value as EstablishmentMenuFilter)}
+              aria-label="Filtrar por cardápio digital"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+            >
+              <option value="all">Cardápio: Todos</option>
+              <option value="published">Cardápio Publicado</option>
+              <option value="unpublished">Cardápio Oculto</option>
+            </select>
+
+            <select
+              value={onboardingFilter}
+              onChange={(e) => setOnboardingFilter(e.target.value as EstablishmentOnboardingFilter)}
+              aria-label="Filtrar por onboarding"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+            >
+              <option value="all">Onboarding: Todos</option>
+              <option value="completed">Concluído</option>
+              <option value="pending">Pendente</option>
+            </select>
           </div>
 
-          <select
-            value={subscriptionFilter}
-            onChange={(e) =>
-              setSubscriptionFilter(e.target.value as EstablishmentSubscriptionFilter)
-            }
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
-          >
-            <option value="all">Assinatura: Todas</option>
-            <option value="trialing">Em Trial</option>
-            <option value="paid">Pagantes Ativas</option>
-            <option value="exempt">Fundadores / Isentas</option>
-            <option value="past_due">Pendente / Carência</option>
-            <option value="blocked">Bloqueadas / Canceladas</option>
-          </select>
-
-          <select
-            value={menuFilter}
-            onChange={(e) => setMenuFilter(e.target.value as EstablishmentMenuFilter)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
-          >
-            <option value="all">Cardápio: Todos</option>
-            <option value="published">Cardápio Publicado</option>
-            <option value="unpublished">Cardápio Oculto</option>
-          </select>
-
-          <select
-            value={onboardingFilter}
-            onChange={(e) => setOnboardingFilter(e.target.value as EstablishmentOnboardingFilter)}
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
-          >
-            <option value="all">Onboarding: Todos</option>
-            <option value="completed">Concluído</option>
-            <option value="pending">Pendente</option>
-          </select>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('');
+                setSegmentFilter('all');
+                setStatusFilter('all');
+                setSubscriptionFilter('all');
+                setCreatedPeriodFilter('all');
+                setCustomFromDate('');
+                setCustomToDate('');
+                setMenuFilter('all');
+                setOnboardingFilter('all');
+                setPage(0);
+                void loadData('', 'all', 'all', 'all', { fromIso: null, toIso: null }, 0);
+              }}
+              className="text-xs font-medium text-amber-700 hover:underline cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          )}
         </div>
 
-        {(statusFilter !== 'all' ||
-          subscriptionFilter !== 'all' ||
-          menuFilter !== 'all' ||
-          onboardingFilter !== 'all' ||
-          search.trim() !== '') && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearch('');
-              setStatusFilter('all');
-              setSubscriptionFilter('all');
-              setMenuFilter('all');
-              setOnboardingFilter('all');
-              setPage(0);
-              void loadData('', 'all', 0);
-            }}
-            className="text-xs font-medium text-amber-700 hover:underline cursor-pointer"
-          >
-            Limpar filtros
-          </button>
+        {createdPeriodFilter === 'custom' && (
+          <div className="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-200">
+            <span className="text-slate-600 font-medium">Data de cadastro:</span>
+            <label className="inline-flex items-center gap-1.5 text-slate-600">
+              <span>De</span>
+              <input
+                type="date"
+                value={customFromDate}
+                onChange={(e) => {
+                  setPage(0);
+                  setCustomFromDate(e.target.value);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-slate-600">
+              <span>Até</span>
+              <input
+                type="date"
+                value={customToDate}
+                onChange={(e) => {
+                  setPage(0);
+                  setCustomToDate(e.target.value);
+                }}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-900"
+              />
+            </label>
+          </div>
         )}
       </div>
 
@@ -395,18 +634,18 @@ export function EstablishmentsView({
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Estabelecimento</th>
-                    <th className="px-4 py-2.5 font-medium">Status</th>
-                    <th className="px-4 py-2.5 font-medium">Assinatura</th>
-                    <th className="px-4 py-2.5 font-medium">Cardápio</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Equipe</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Vendas</th>
-                    <th className="px-4 py-2.5 font-medium text-right">Criado em</th>
+                    <th className="px-4 py-2.5 font-medium">Estabelecimento &amp; Responsável</th>
+                    <th className="px-4 py-2.5 font-medium">Segmento</th>
+                    <th className="px-4 py-2.5 font-medium">Conta</th>
+                    <th className="px-4 py-2.5 font-medium">Plano / Assinatura</th>
+                    <th className="px-4 py-2.5 font-medium">Trial / Renovação</th>
+                    <th className="px-4 py-2.5 font-medium text-right">Cadastro</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {visibleItems.map((tenant) => {
                     const isSelected = selectedTenant?.id === tenant.id;
+                    const nextRenewal = resolveNextRenewalAt(tenant);
                     return (
                       <tr
                         key={tenant.id}
@@ -424,32 +663,55 @@ export function EstablishmentsView({
                               </span>
                             )}
                           </div>
-                          <div className="font-mono text-[11px] text-slate-500">
-                            {tenant.slug} · {tenant.owner_email || 'Sem owner_email'}
+                          <div className="text-[11px] text-slate-600 truncate max-w-[230px]">
+                            {tenant.owner_name || 'Responsável não informado'}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500 truncate max-w-[230px]">
+                            {tenant.owner_email || 'Sem e-mail'} · {tenant.slug}
                           </div>
                         </td>
                         <td className="px-4 py-3">
+                          <SegmentIndicator segment={tenant.business_segment} />
+                        </td>
+                        <td className="px-4 py-3">
                           <StatusIndicator status={tenant.status} />
+                          <div className="mt-1">
+                            <StatusIndicator
+                              status={tenant.digital_menu_active ? 'active' : 'ignored'}
+                              labelOverride={tenant.digital_menu_active ? 'Cardápio ativo' : 'Cardápio oculto'}
+                            />
+                          </div>
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-1.5">
                             <StatusIndicator status={tenant.subscription_status} />
-                            <span className="font-mono text-[11px] text-slate-600 tabular-nums">
-                              {formatCurrencyCents(tenant.plan_amount_cents)}
-                            </span>
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-600 tabular-nums mt-0.5">
+                            {tenant.plan_code ?? '—'} · {formatCurrencyCents(tenant.plan_amount_cents)}
                           </div>
                         </td>
-                        <td className="px-4 py-3">
-                          <StatusIndicator
-                            status={tenant.digital_menu_active ? 'active' : 'ignored'}
-                            labelOverride={tenant.digital_menu_active ? 'Publicado' : 'Oculto'}
-                          />
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-slate-800 tabular-nums">
-                          {tenant.active_members_count}
-                        </td>
-                        <td className="px-4 py-3 text-right font-mono text-slate-800 tabular-nums">
-                          {tenant.sales_count}
+                        <td className="px-4 py-3 font-mono text-[11px] text-slate-600 tabular-nums">
+                          {tenant.trial_ends_at ? (
+                            <div className="space-y-0.5">
+                              <div>
+                                Trial: {formatDateBr(tenant.trial_starts_at || tenant.created_at)} →{' '}
+                                <span className="text-amber-800">{formatDateBr(tenant.trial_ends_at)}</span>
+                              </div>
+                              {nextRenewal && (
+                                <div className="text-emerald-700">
+                                  Renova: {formatDateBr(nextRenewal)}
+                                </div>
+                              )}
+                            </div>
+                          ) : nextRenewal ? (
+                            <div className="text-emerald-700">
+                              Renova em {formatDateBr(nextRenewal)}
+                            </div>
+                          ) : tenant.current_period_end ? (
+                            <div>Vigência: {formatDateBr(tenant.current_period_end)}</div>
+                          ) : (
+                            <span>—</span>
+                          )}
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-slate-500 tabular-nums">
                           {formatDateBr(tenant.created_at)}
@@ -493,37 +755,45 @@ export function EstablishmentsView({
 
         {/* Establishment Detail Inspector */}
         <div className="rounded-xl border border-slate-200 bg-white p-5 h-fit space-y-5">
-          {!selectedTenant ? (
+          {!detailTenant || !detailSegmentDescriptor ? (
             <div className="py-10 text-center text-xs text-slate-500">
-              Selecione um estabelecimento na tabela para inspecionar dados cadastrais, membros,
-              operação e cardápio digital.
+              Selecione um estabelecimento na tabela para inspecionar dados cadastrais, segmento,
+              assinatura, uso da plataforma, pagamentos e equipe.
             </div>
           ) : (
             <>
-              {/* Header & Protected Actions */}
-              <div className="pb-3 border-b border-slate-200 space-y-2">
+              {/* Header & Protected Access Actions */}
+              <div className="pb-3 border-b border-slate-200 space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-1">
                     <h2 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                       <Building2 className="h-4 w-4 text-amber-600 shrink-0" />
-                      <span className="truncate">{selectedTenant.name}</span>
+                      <span className="truncate">{detailTenant.name}</span>
                     </h2>
-                    <p className="text-[11px] font-mono text-slate-500 mt-0.5 break-all">
-                      {selectedTenant.slug} · {selectedTenant.id}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SegmentIndicator segment={detailTenant.business_segment} locked />
+                      {detailTenant.is_founder_account && (
+                        <span className="font-mono text-[10px] font-semibold text-amber-700">
+                          Conta Fundadora
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-mono text-slate-500 break-all">
+                      {detailTenant.slug} · {detailTenant.id}
                     </p>
                   </div>
-                  <StatusIndicator status={selectedTenant.status} />
+                  <StatusIndicator status={detailTenant.status} />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   {canMutate && (
                     <>
-                      {selectedTenant.status === 'active' ? (
+                      {detailTenant.status === 'active' ? (
                         <button
                           type="button"
                           onClick={() =>
                             setPendingStatusAction({
-                              tenant: selectedTenant,
+                              tenant: detailTenant,
                               nextStatus: 'suspended',
                             })
                           }
@@ -537,7 +807,7 @@ export function EstablishmentsView({
                           type="button"
                           onClick={() =>
                             setPendingStatusAction({
-                              tenant: selectedTenant,
+                              tenant: detailTenant,
                               nextStatus: 'active',
                             })
                           }
@@ -548,13 +818,13 @@ export function EstablishmentsView({
                         </button>
                       )}
 
-                      {!selectedTenant.is_founder_account &&
-                        selectedTenant.status !== 'archived' && (
+                      {!detailTenant.is_founder_account &&
+                        detailTenant.status !== 'archived' && (
                           <button
                             type="button"
                             onClick={() =>
                               setPendingStatusAction({
-                                tenant: selectedTenant,
+                                tenant: detailTenant,
                                 nextStatus: 'archived',
                               })
                             }
@@ -570,7 +840,7 @@ export function EstablishmentsView({
                   {canReplySupportTickets(role) && onOpenTicketForTenant && (
                     <button
                       type="button"
-                      onClick={() => onOpenTicketForTenant(selectedTenant.id)}
+                      onClick={() => onOpenTicketForTenant(detailTenant.id)}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
                     >
                       <LifeBuoy className="h-3.5 w-3.5 text-amber-600" />
@@ -584,99 +854,67 @@ export function EstablishmentsView({
                       onClick={() => onNavigate('plans')}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
                     >
-                      <span>Assinaturas</span>
+                      <span>Planos &amp; Assinaturas</span>
                       <ArrowUpRight className="h-3 w-3 text-slate-500" />
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Dados do Estabelecimento & Situacao Operacional */}
+              {/* Dados Cadastrais & Proteção de Segmento */}
               <div className="space-y-2 text-xs">
-                <h3 className="font-semibold text-slate-800">Dados &amp; Situação Operacional</h3>
-                <div className="space-y-1.5">
+                <h3 className="font-semibold text-slate-800">Dados Cadastrais &amp; Segmento</h3>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-slate-700 flex items-center gap-1.5">
+                      <Lock className="h-3 w-3 text-slate-500" />
+                      <span>Segmento (somente leitura)</span>
+                    </span>
+                    <SegmentIndicator segment={detailTenant.business_segment} locked />
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-relaxed">
+                    {detailTenant.segment_lock_reason ||
+                      detailSegmentDescriptor.segmentLockExplanation}
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 pt-1">
                   <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">E-mail proprietário</span>
+                    <span className="text-slate-500">Responsável</span>
+                    <span className="font-medium text-slate-800 truncate">
+                      {detailTenant.owner_name || 'Não informado'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">E-mail cadastrado</span>
                     <span className="font-mono text-slate-800 truncate">
-                      {selectedTenant.owner_email || '—'}
+                      {detailTenant.owner_email || '—'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Data de criação</span>
+                    <span className="font-mono text-slate-700 tabular-nums">
+                      {formatDateTimeBr(detailTenant.created_at)}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">Fuso horário</span>
                     <span className="font-mono text-slate-800">
-                      {selectedTenant.timezone || 'America/Manaus'}
+                      {detailTenant.timezone || 'America/Manaus'}
                     </span>
                   </div>
                   <div className="flex justify-between gap-2">
                     <span className="text-slate-500">Onboarding</span>
                     <StatusIndicator
-                      status={selectedTenant.onboarding_completed ? 'active' : 'pending'}
+                      status={detailTenant.onboarding_completed ? 'active' : 'pending'}
                       labelOverride={
-                        selectedTenant.onboarding_completed ? 'Concluído' : 'Pendente'
+                        detailTenant.onboarding_completed ? 'Concluído' : 'Pendente'
                       }
                     />
                   </div>
                   <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Plano / Assinatura</span>
-                    <span className="font-mono text-slate-800 tabular-nums">
-                      {selectedTenant.plan_code ?? '—'} ·{' '}
-                      {formatCurrencyCents(selectedTenant.plan_amount_cents)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Status assinatura</span>
-                    <StatusIndicator status={selectedTenant.subscription_status} />
-                  </div>
-                  {selectedTenant.trial_ends_at && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Fim do trial</span>
-                      <span className="font-mono text-amber-800 tabular-nums">
-                        {formatDateTimeBr(selectedTenant.trial_ends_at)}
-                      </span>
-                    </div>
-                  )}
-                  {selectedTenant.current_period_end && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Vigência até</span>
-                      <span className="font-mono text-slate-800 tabular-nums">
-                        {formatDateTimeBr(selectedTenant.current_period_end)}
-                      </span>
-                    </div>
-                  )}
-                  {selectedTenant.grace_until && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Carência até</span>
-                      <span className="font-mono text-amber-800 tabular-nums">
-                        {formatDateTimeBr(selectedTenant.grace_until)}
-                      </span>
-                    </div>
-                  )}
-                  {selectedTenant.retention_ends_at && (
-                    <div className="flex justify-between gap-2">
-                      <span className="text-slate-500">Retenção até</span>
-                      <span className="font-mono text-rose-700 tabular-nums">
-                        {formatDateTimeBr(selectedTenant.retention_ends_at)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Produtos / Vendas / Pedidos</span>
-                    <span className="font-mono text-slate-900 tabular-nums">
-                      {selectedTenant.products_count} / {selectedTenant.sales_count} /{' '}
-                      {selectedTenant.online_orders_count}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Última venda</span>
-                    <span className="font-mono text-slate-700 tabular-nums">
-                      {formatDateTimeBr(selectedTenant.last_sale_at)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-2">
-                    <span className="text-slate-500">Criado em</span>
-                    <span className="font-mono text-slate-600 tabular-nums">
-                      {formatDateTimeBr(selectedTenant.created_at)}
-                    </span>
+                    <span className="text-slate-500">Situação de acesso</span>
+                    <StatusIndicator status={detailTenant.status} />
                   </div>
                   {tenantDetail && (
                     <div className="flex justify-between gap-2">
@@ -689,9 +927,286 @@ export function EstablishmentsView({
                 </div>
               </div>
 
-              {tenantDetail && tenantDetail.recentPayments.length > 0 && (
-                <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
-                  <h3 className="font-semibold text-slate-800">Últimos pagamentos</h3>
+              {/* Assinatura, Trial & Ações Diretas de Controle */}
+              <div className="pt-3 border-t border-slate-200 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold text-slate-800">Assinatura, Trial &amp; Cobrança</h3>
+                  <StatusIndicator status={detailTenant.subscription_status} />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Plano contratado</span>
+                    <span className="font-mono text-slate-800 tabular-nums">
+                      {detailTenant.plan_code ?? '—'} ·{' '}
+                      {formatCurrencyCents(detailTenant.plan_amount_cents)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Cobrança</span>
+                    <span className="font-mono text-slate-700">
+                      {detailTenant.billing_exempt || detailTenant.is_founder_account
+                        ? 'Isenta / Fundador'
+                        : 'Recorrente padrão'}
+                    </span>
+                  </div>
+                  {(detailTenant.trial_starts_at || detailTenant.trial_ends_at) && (
+                    <>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Início do trial</span>
+                        <span className="font-mono text-slate-700 tabular-nums">
+                          {formatDateTimeBr(
+                            detailTenant.trial_starts_at || detailTenant.created_at,
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Término do trial</span>
+                        <span className="font-mono text-amber-800 tabular-nums">
+                          {formatDateTimeBr(detailTenant.trial_ends_at)}
+                        </span>
+                      </div>
+                    </>
+                  )}
+                  {detailTenant.current_period_end && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Vigência até</span>
+                      <span className="font-mono text-slate-800 tabular-nums">
+                        {formatDateTimeBr(detailTenant.current_period_end)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Próxima renovação</span>
+                    <span className="font-mono text-emerald-700 tabular-nums">
+                      {detailNextRenewal ? formatDateTimeBr(detailNextRenewal) : 'Não aplicável'}
+                    </span>
+                  </div>
+                  {detailTenant.grace_until && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Carência até</span>
+                      <span className="font-mono text-amber-800 tabular-nums">
+                        {formatDateTimeBr(detailTenant.grace_until)}
+                      </span>
+                    </div>
+                  )}
+                  {detailTenant.retention_ends_at && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Retenção até</span>
+                      <span className="font-mono text-rose-700 tabular-nums">
+                        {formatDateTimeBr(detailTenant.retention_ends_at)}
+                      </span>
+                    </div>
+                  )}
+                  {detailTenant.cancelled_at && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Cancelada em</span>
+                      <span className="font-mono text-rose-700 tabular-nums">
+                        {formatDateTimeBr(detailTenant.cancelled_at)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {canEditSubs && (
+                  <div className="pt-1.5 flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setExpiryModalError(null);
+                        setExpiryEditor({
+                          tenant: detailTenant,
+                          mode: 'extend',
+                          duration: '30',
+                          unit: 'days',
+                          expiresAt: '',
+                          reason: '',
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 cursor-pointer"
+                    >
+                      <CalendarClock className="h-3 w-3" />
+                      <span>Estender / Alterar validade</span>
+                    </button>
+
+                    {!['active', 'authorized'].includes(
+                      detailTenant.subscription_status ?? '',
+                    ) &&
+                      !detailTenant.is_founder_account && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingSubAction({
+                              tenant: detailTenant,
+                              action: 'activate_manual',
+                              title: 'Ativar assinatura manualmente (30d)',
+                              description: `Ativar "${detailTenant.name}" no valor vigente por 30 dias.`,
+                              tone: 'accent',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>Ativar 30d</span>
+                        </button>
+                      )}
+
+                    {canMutate && !detailTenant.billing_exempt && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingSubAction({
+                            tenant: detailTenant,
+                            action: 'grant_exempt',
+                            title: 'Conceder isenção administrativa',
+                            description: `Marcar "${detailTenant.name}" como isento de cobrança recorrente.`,
+                            tone: 'warning',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3 w-3 text-emerald-700" />
+                        <span>Isentar</span>
+                      </button>
+                    )}
+
+                    {canMutate &&
+                      detailTenant.billing_exempt &&
+                      !detailTenant.is_founder_account && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPendingSubAction({
+                              tenant: detailTenant,
+                              action: 'revoke_exempt',
+                              title: 'Revogar isenção administrativa',
+                              description: `Remover isenção de "${detailTenant.name}" e retornar à cobrança padrão.`,
+                              tone: 'warning',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                        >
+                          <ShieldOff className="h-3 w-3 text-amber-700" />
+                          <span>Revogar isenção</span>
+                        </button>
+                      )}
+
+                    {detailTenant.subscription_status === 'suspended' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPendingSubAction({
+                            tenant: detailTenant,
+                            action: 'reactivate_tenant',
+                            title: 'Reativar assinatura e acesso',
+                            description: `Reativar "${detailTenant.name}" se houver cobertura vigente.`,
+                            tone: 'accent',
+                          })
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-sky-300 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-800 hover:bg-sky-100 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>Reativar assinatura</span>
+                      </button>
+                    )}
+
+                    {!detailTenant.is_founder_account &&
+                      !['expired', 'suspended', 'exempt'].includes(
+                        detailTenant.subscription_status ?? '',
+                      ) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpiryModalError(null);
+                            setExpiryEditor({
+                              tenant: detailTenant,
+                              mode: 'expire',
+                              duration: '1',
+                              unit: 'days',
+                              expiresAt: '',
+                              reason: '',
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-800 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <ShieldAlert className="h-3 w-3" />
+                          <span>Expirar agora</span>
+                        </button>
+                      )}
+                  </div>
+                )}
+              </div>
+
+              {/* Utilização da Plataforma (Adaptada ao Segmento) */}
+              <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+                <h3 className="font-semibold text-slate-800">
+                  Utilização da Plataforma ({detailSegmentDescriptor.label})
+                </h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                    <p className="text-[11px] text-slate-500">Membros ativos</p>
+                    <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                      {detailTenant.active_members_count}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                    <p className="text-[11px] text-slate-500">Produtos / Combos</p>
+                    <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                      {detailTenant.products_count} / {detailTenant.combos_count ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2">
+                    <p className="text-[11px] text-slate-500">Vendas / Pedidos online</p>
+                    <p className="font-mono text-sm font-bold text-slate-900 tabular-nums">
+                      {detailTenant.sales_count} / {detailTenant.online_orders_count}
+                    </p>
+                  </div>
+                  {detailSegmentDescriptor.usageMetrics.includes('inventory') && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-2">
+                      <p className="text-[11px] text-sky-800">Estoque (Itens / Mov.)</p>
+                      <p className="font-mono text-sm font-bold text-sky-900 tabular-nums">
+                        {detailTenant.inventory_items_count ?? 0} /{' '}
+                        {detailTenant.inventory_movements_count ?? 0}
+                      </p>
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1 text-[11px] text-slate-600 pt-1">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-slate-500">Última venda registrada</span>
+                    <span className="font-mono tabular-nums">
+                      {formatDateTimeBr(detailTenant.last_sale_at)}
+                    </span>
+                  </div>
+                  {detailTenant.last_order_at && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">Último pedido online</span>
+                      <span className="font-mono tabular-nums">
+                        {formatDateTimeBr(detailTenant.last_order_at)}
+                      </span>
+                    </div>
+                  )}
+                  {detailSegmentDescriptor.usageMetrics.includes('inventory') &&
+                    detailTenant.last_inventory_movement_at && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">Última mov. estoque</span>
+                        <span className="font-mono tabular-nums">
+                          {formatDateTimeBr(detailTenant.last_inventory_movement_at)}
+                        </span>
+                      </div>
+                    )}
+                </div>
+              </div>
+
+              {/* Histórico de Pagamentos */}
+              <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+                <h3 className="font-semibold text-slate-800">Histórico de Pagamentos</h3>
+                {!tenantDetail || tenantDetail.recentPayments.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    Nenhuma cobrança registrada em <code className="font-mono">platform_payments</code>{' '}
+                    para este estabelecimento.
+                  </p>
+                ) : (
                   <div className="space-y-1.5">
                     {tenantDetail.recentPayments.map((pay) => (
                       <div
@@ -702,20 +1217,26 @@ export function EstablishmentsView({
                           <p className="font-mono text-[11px] text-slate-800 tabular-nums">
                             {formatCurrencyCents(pay.amount_cents)} · {pay.payment_method || pay.provider}
                           </p>
-                          <p className="text-[10px] font-mono text-slate-500 tabular-nums">
-                            {formatDateBr(pay.paid_at || pay.created_at)}
+                          <p className="text-[10px] font-mono text-slate-500 tabular-nums truncate">
+                            {formatDateTimeBr(pay.paid_at || pay.created_at)}
+                            {pay.mp_payment_id ? ` · ${pay.mp_payment_id}` : ''}
                           </p>
                         </div>
                         <StatusIndicator status={pay.status} />
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
-              {tenantDetail && tenantDetail.recentAuditLogs.length > 0 && (
-                <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
-                  <h3 className="font-semibold text-slate-800">Auditoria recente da loja</h3>
+              {/* Auditoria Recente */}
+              <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
+                <h3 className="font-semibold text-slate-800">Auditoria Recente da Loja</h3>
+                {!tenantDetail || tenantDetail.recentAuditLogs.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    Nenhuma ação administrativa registrada para este estabelecimento.
+                  </p>
+                ) : (
                   <div className="space-y-1.5">
                     {tenantDetail.recentAuditLogs.map((log) => (
                       <div
@@ -725,7 +1246,7 @@ export function EstablishmentsView({
                         <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
                           <span className="font-semibold text-amber-700 truncate">{log.action}</span>
                           <span className="text-slate-500 tabular-nums shrink-0">
-                            {formatDateBr(log.created_at)}
+                            {formatDateTimeBr(log.created_at)}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-600 truncate">
@@ -734,8 +1255,8 @@ export function EstablishmentsView({
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               {/* Cardapio Digital */}
               <div className="pt-3 border-t border-slate-200 space-y-2 text-xs">
@@ -745,20 +1266,20 @@ export function EstablishmentsView({
                     <span>Cardápio Digital</span>
                   </h3>
                   <StatusIndicator
-                    status={selectedTenant.digital_menu_active ? 'active' : 'ignored'}
-                    labelOverride={selectedTenant.digital_menu_active ? 'Publicado' : 'Oculto'}
+                    status={detailTenant.digital_menu_active ? 'active' : 'ignored'}
+                    labelOverride={detailTenant.digital_menu_active ? 'Publicado' : 'Oculto'}
                   />
                 </div>
                 <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 flex items-center justify-between gap-2">
                   <code className="text-[11px] font-mono text-slate-700 truncate">
-                    {selectedTenant.digital_menu_slug
-                      ? `/cardapio/${selectedTenant.digital_menu_slug}`
+                    {detailTenant.digital_menu_slug
+                      ? `/cardapio/${detailTenant.digital_menu_slug}`
                       : 'Slug não configurado'}
                   </code>
-                  {selectedTenant.digital_menu_slug && (
+                  {detailTenant.digital_menu_slug && (
                     <button
                       type="button"
-                      onClick={() => void handleCopyMenuSlug(selectedTenant.digital_menu_slug!)}
+                      onClick={() => void handleCopyMenuSlug(detailTenant.digital_menu_slug!)}
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 shrink-0 cursor-pointer"
                     >
                       <Copy className="h-3 w-3" />
@@ -774,7 +1295,7 @@ export function EstablishmentsView({
                   <h3 className="font-semibold text-slate-800 flex items-center gap-1.5">
                     <Users className="h-3.5 w-3.5 text-amber-600" />
                     <span>
-                      Proprietário &amp; Membros ({selectedTenant.active_members_count} ativos)
+                      Proprietário &amp; Membros ({detailTenant.active_members_count} ativos)
                     </span>
                   </h3>
                 </div>
@@ -858,6 +1379,233 @@ export function EstablishmentsView({
         </div>
       </div>
 
+      {/* Expiry Editor Modal inside Establishments Details */}
+      {expiryEditor && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Alterar validade da assinatura</h2>
+                <p className="mt-1 text-xs text-slate-500">{expiryEditor.tenant.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setExpiryModalError(null);
+                  setExpiryEditor(null);
+                }}
+                className="rounded p-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {!mfaVerified && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 flex items-center justify-between gap-2">
+                <span>Esta alteração exige MFA AAL2.</span>
+                <button
+                  type="button"
+                  onClick={onRequestMfa}
+                  className="rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                >
+                  Validar MFA
+                </button>
+              </div>
+            )}
+            {expiryModalError && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800"
+              >
+                {expiryModalError}
+              </div>
+            )}
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Como definir o vencimento?
+                </label>
+                <select
+                  value={expiryEditor.mode}
+                  onChange={(e) =>
+                    setExpiryEditor((f) =>
+                      f ? { ...f, mode: e.target.value as 'extend' | 'set' | 'expire' } : f,
+                    )
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+                >
+                  <option value="extend">Estender prazo (dias, meses ou anos)</option>
+                  <option value="set">Definir data específica</option>
+                  <option value="expire">Marcar como expirada agora</option>
+                </select>
+              </div>
+              {expiryEditor.mode === 'extend' ? (
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Prazo adicional</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="number"
+                      min="1"
+                      max="3650"
+                      value={expiryEditor.duration}
+                      onChange={(e) =>
+                        setExpiryEditor((f) => (f ? { ...f, duration: e.target.value } : f))
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+                    />
+                    <select
+                      value={expiryEditor.unit}
+                      onChange={(e) =>
+                        setExpiryEditor((f) =>
+                          f ? { ...f, unit: e.target.value as 'days' | 'months' | 'years' } : f,
+                        )
+                      }
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+                    >
+                      <option value="days">Dias</option>
+                      <option value="months">Meses</option>
+                      <option value="years">Anos</option>
+                    </select>
+                  </div>
+                </div>
+              ) : expiryEditor.mode === 'set' ? (
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Nova data e horário de vencimento
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={expiryEditor.expiresAt}
+                    onChange={(e) =>
+                      setExpiryEditor((f) => (f ? { ...f, expiresAt: e.target.value } : f))
+                    }
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900"
+                  />
+                </div>
+              ) : (
+                <p className="rounded-lg border border-rose-300 bg-rose-50 p-3 text-xs text-rose-800">
+                  O acesso será marcado como expirado imediatamente e a retenção de 6 meses será iniciada.
+                </p>
+              )}
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Motivo administrativo (obrigatório)
+                </label>
+                <textarea
+                  rows={2}
+                  value={expiryEditor.reason}
+                  onChange={(e) =>
+                    setExpiryEditor((f) => (f ? { ...f, reason: e.target.value } : f))
+                  }
+                  placeholder="Ex.: Extensão comercial acordada com o responsável..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder:text-slate-400"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setExpiryModalError(null);
+                  setExpiryEditor(null);
+                }}
+                className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={
+                  savingExpiry ||
+                  !mfaVerified ||
+                  expiryEditor.reason.trim().length < 3 ||
+                  (expiryEditor.mode === 'extend'
+                    ? !(Number(expiryEditor.duration) > 0)
+                    : expiryEditor.mode === 'set' && !expiryEditor.expiresAt)
+                }
+                onClick={async () => {
+                  if (!expiryEditor) return;
+                  const targetId = expiryEditor.tenant.id;
+                  setSavingExpiry(true);
+                  setExpiryModalError(null);
+                  try {
+                    await manageSubscriptionExpiry({
+                      tenantId: targetId,
+                      mode: expiryEditor.mode,
+                      duration:
+                        expiryEditor.mode === 'extend' ? Number(expiryEditor.duration) : undefined,
+                      unit: expiryEditor.unit,
+                      expiresAt:
+                        expiryEditor.mode === 'set'
+                          ? new Date(expiryEditor.expiresAt).toISOString()
+                          : undefined,
+                      reason: expiryEditor.reason.trim(),
+                    });
+                    setExpiryEditor(null);
+                    await loadData(
+                      search,
+                      statusFilter,
+                      segmentFilter,
+                      subscriptionFilter,
+                      createdRange,
+                      page,
+                    );
+                    await refreshSelectedDetail(targetId);
+                  } catch (err) {
+                    setExpiryModalError(
+                      err instanceof Error ? err.message : 'Não foi possível alterar a validade.',
+                    );
+                  } finally {
+                    setSavingExpiry(false);
+                  }
+                }}
+                className="rounded-lg bg-[#F5B731] px-4 py-2 text-xs font-semibold text-slate-900 hover:bg-[#e5a824] disabled:opacity-50 cursor-pointer"
+              >
+                {savingExpiry
+                  ? 'Salvando...'
+                  : expiryEditor.mode === 'expire'
+                    ? 'Marcar como expirada'
+                    : 'Salvar validade'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Subscription Action from Details */}
+      <ReasonConfirmModal
+        open={Boolean(pendingSubAction)}
+        title={pendingSubAction?.title ?? ''}
+        description={pendingSubAction?.description ?? ''}
+        confirmLabel="Confirmar alteração"
+        tone={pendingSubAction?.tone ?? 'warning'}
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingSubAction(null)}
+        onConfirm={async (reason) => {
+          if (!pendingSubAction) return;
+          const targetId = pendingSubAction.tenant.id;
+          await manageSubscription({
+            tenantId: targetId,
+            action: pendingSubAction.action,
+            reason,
+          });
+          await loadData(
+            search,
+            statusFilter,
+            segmentFilter,
+            subscriptionFilter,
+            createdRange,
+            page,
+          );
+          await refreshSelectedDetail(targetId);
+        }}
+      />
+
       {/* Confirm Tenant Status Mutation */}
       <ReasonConfirmModal
         open={Boolean(pendingStatusAction)}
@@ -886,12 +1634,21 @@ export function EstablishmentsView({
         onClose={() => setPendingStatusAction(null)}
         onConfirm={async (reason) => {
           if (!pendingStatusAction) return;
+          const targetId = pendingStatusAction.tenant.id;
           await setEstablishmentStatus(
-            pendingStatusAction.tenant.id,
+            targetId,
             pendingStatusAction.nextStatus,
             reason,
           );
-          await loadData(search, statusFilter, page);
+          await loadData(
+            search,
+            statusFilter,
+            segmentFilter,
+            subscriptionFilter,
+            createdRange,
+            page,
+          );
+          await refreshSelectedDetail(targetId);
         }}
       />
 
@@ -924,7 +1681,14 @@ export function EstablishmentsView({
             const refreshed = await fetchEstablishmentMembers(selectedTenant.id);
             setMembers(refreshed.members);
           }
-          await loadData(search, statusFilter, page);
+          await loadData(
+            search,
+            statusFilter,
+            segmentFilter,
+            subscriptionFilter,
+            createdRange,
+            page,
+          );
         }}
       />
     </div>

@@ -9,6 +9,7 @@ import type {
   PlatformPaymentRecord,
 } from '../types/admin';
 import { formatCurrencyCents, formatDateTimeBr } from './rbac';
+import { getSegmentDescriptor } from './segmentRegistry';
 
 export function exportAuditLogsToExcel(logs: PlatformAuditLogRecord[]): void {
   const rows = logs.map((item) => ({
@@ -54,16 +55,27 @@ export function exportAuditLogsToPdf(logs: PlatformAuditLogRecord[]): void {
 export function exportEstablishmentsToExcel(tenants: EstablishmentRecord[]): void {
   const rows = tenants.map((item) => ({
     Estabelecimento: item.name,
+    Segmento: getSegmentDescriptor(item.business_segment).label,
     Slug: item.slug,
+    Responsavel: item.owner_name || '—',
+    EmailCadastro: item.owner_email ?? '—',
     Status: item.status,
     Fundador: item.is_founder_account ? 'Sim' : 'Não',
     Isento: item.billing_exempt ? 'Sim' : 'Não',
     Plano: item.plan_code ?? '—',
     Assinatura: item.subscription_status ?? '—',
     ValorMensal: formatCurrencyCents(item.plan_amount_cents ?? 0),
-    Proprietario: item.owner_email ?? '—',
+    InicioTrial: item.trial_starts_at ? formatDateTimeBr(item.trial_starts_at) : '—',
+    FimTrial: item.trial_ends_at ? formatDateTimeBr(item.trial_ends_at) : '—',
+    ProximaRenovacao: item.next_renewal_at
+      ? formatDateTimeBr(item.next_renewal_at)
+      : item.current_period_end
+        ? formatDateTimeBr(item.current_period_end)
+        : '—',
     MembrosAtivos: item.active_members_count,
     ProdutosAtivos: item.products_count,
+    CombosAtivos: item.combos_count ?? 0,
+    ItensEstoque: item.inventory_items_count ?? 0,
     VendasRegistradas: item.sales_count,
     PedidosOnline: item.online_orders_count,
     CriadoEm: formatDateTimeBr(item.created_at),
@@ -81,14 +93,23 @@ export function exportEstablishmentsToExcel(tenants: EstablishmentRecord[]): voi
 export function exportSubscriptionsToExcel(subscriptions: AdminSubscriptionRecord[]): void {
   const rows = subscriptions.map((sub) => ({
     Estabelecimento: sub.tenant_name,
+    Segmento: getSegmentDescriptor(sub.business_segment).label,
     Slug: sub.tenant_slug,
+    Responsavel: sub.owner_name || '—',
+    EmailCadastro: sub.owner_email ?? '—',
     StatusLoja: sub.tenant_status,
     Fundador: sub.is_founder_account ? 'Sim' : 'Não',
     Isento: sub.billing_exempt ? 'Sim' : 'Não',
     Plano: sub.plan_code,
     Valor: formatCurrencyCents(sub.plan_amount_cents),
     StatusAssinatura: sub.status,
+    InicioTrial: sub.trial_starts_at ? formatDateTimeBr(sub.trial_starts_at) : '—',
     FimTrial: sub.trial_ends_at ? formatDateTimeBr(sub.trial_ends_at) : '—',
+    ProximaRenovacao: sub.next_renewal_at
+      ? formatDateTimeBr(sub.next_renewal_at)
+      : sub.current_period_end
+        ? formatDateTimeBr(sub.current_period_end)
+        : '—',
     FimPeriodo: sub.current_period_end ? formatDateTimeBr(sub.current_period_end) : '—',
     Retencao: sub.retention_status,
     FimRetencao: sub.retention_ends_at ? formatDateTimeBr(sub.retention_ends_at) : '—',
@@ -107,6 +128,7 @@ export function exportSubscriptionsToExcel(subscriptions: AdminSubscriptionRecor
 export function exportPaymentsToExcel(payments: PlatformPaymentRecord[]): void {
   const rows = payments.map((pay) => ({
     Estabelecimento: pay.tenant_name,
+    Segmento: getSegmentDescriptor(pay.business_segment).label,
     Slug: pay.tenant_slug,
     Provedor: pay.provider,
     Transacao: pay.mp_payment_id || pay.id,

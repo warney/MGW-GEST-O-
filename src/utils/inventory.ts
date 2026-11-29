@@ -44,6 +44,8 @@ export const MOVEMENT_TYPE_LABELS: Record<InventoryMovementType, string> = {
   inventory_adjustment: 'Ajuste de inventário',
   return_in: 'Devolução / Retorno',
   combo_consumption: 'Consumo de combo',
+  sale_exit: 'Saída por venda',
+  sale_return: 'Devolução / Estorno de venda',
 };
 
 export const PURCHASE_STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
@@ -101,7 +103,8 @@ export function getMovementDirection(
     movementType === 'manual_entry' ||
     movementType === 'purchase_receipt' ||
     movementType === 'adjustment_in' ||
-    movementType === 'return_in'
+    movementType === 'return_in' ||
+    movementType === 'sale_return'
   ) {
     return 'in';
   }

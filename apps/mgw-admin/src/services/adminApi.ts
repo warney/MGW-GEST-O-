@@ -17,6 +17,8 @@ import type {
   SupportTicketRecord,
   WebhookEventRecord,
 } from '../types/admin';
+import { normalizePlatformOverview } from './directoryFilters';
+import { normalizeEstablishmentSegment } from './segmentRegistry';
 import { getSupabaseAdminClient } from './supabaseClient';
 
 export class PendingMigrationError extends Error {
@@ -160,19 +162,42 @@ export async function fetchMyAdminProfile(): Promise<PlatformAdminProfile | null
   return callRpc<PlatformAdminProfile | null>('admin_get_my_profile');
 }
 
-export async function fetchPlatformOverview(): Promise<PlatformOverview> {
-  return callRpc<PlatformOverview>('admin_get_platform_overview');
+export async function fetchPlatformOverview(segment = 'all'): Promise<PlatformOverview> {
+  const normalizedSegment = segment.trim().toLowerCase() || 'all';
+  try {
+    const raw = await callRpc<PlatformOverview>('admin_get_platform_overview', {
+      p_segment: normalizedSegment,
+    });
+    return normalizePlatformOverview(raw);
+  } catch (err) {
+    if (!isPendingMigrationError(err)) throw err;
+    const legacy = await callRpc<PlatformOverview>('admin_get_platform_overview');
+    return normalizePlatformOverview({
+      ...legacy,
+      appliedSegment: normalizedSegment,
+    });
+  }
 }
 
 export async function fetchClients(search = '', limit = 100, offset = 0): Promise<{
   total: number;
   items: ClientRecord[];
 }> {
-  return callRpc('admin_list_clients', {
+  const res = await callRpc<{ total: number; items: ClientRecord[] }>('admin_list_clients', {
     p_search: search,
     p_limit: limit,
     p_offset: offset,
   });
+  return {
+    total: res.total ?? 0,
+    items: (res.items ?? []).map((client) => ({
+      ...client,
+      memberships: (client.memberships ?? []).map((m) => ({
+        ...m,
+        businessSegment: normalizeEstablishmentSegment(m.businessSegment),
+      })),
+    })),
+  };
 }
 
 export async function setMemberActiveStatus(
@@ -187,18 +212,70 @@ export async function setMemberActiveStatus(
   });
 }
 
+export interface FetchEstablishmentsOptions {
+  segment?: string;
+  subscriptionStatus?: string;
+  createdFrom?: string | null;
+  createdTo?: string | null;
+}
+
+function normalizeEstablishmentRecord(item: EstablishmentRecord): EstablishmentRecord {
+  const normalizedSegment = normalizeEstablishmentSegment(item.business_segment);
+  return {
+    ...item,
+    business_segment: normalizedSegment,
+    segment_locked: item.segment_locked ?? true,
+    owner_name: item.owner_name ?? '',
+  };
+}
+
 export async function fetchEstablishments(
   search = '',
   status = 'all',
   limit = 100,
   offset = 0,
+  options?: FetchEstablishmentsOptions,
 ): Promise<{ total: number; items: EstablishmentRecord[] }> {
-  return callRpc('admin_list_establishments', {
-    p_search: search,
-    p_status: status,
-    p_limit: limit,
-    p_offset: offset,
-  });
+  const segment = (options?.segment ?? 'all').trim().toLowerCase() || 'all';
+  const subscriptionStatus =
+    (options?.subscriptionStatus ?? 'all').trim().toLowerCase() || 'all';
+  const createdFrom = options?.createdFrom ?? null;
+  const createdTo = options?.createdTo ?? null;
+
+  try {
+    const res = await callRpc<{ total: number; items: EstablishmentRecord[] }>(
+      'admin_list_establishments',
+      {
+        p_search: search,
+        p_status: status,
+        p_limit: limit,
+        p_offset: offset,
+        p_segment: segment,
+        p_subscription_status: subscriptionStatus,
+        p_created_from: createdFrom,
+        p_created_to: createdTo,
+      },
+    );
+    return {
+      total: res.total ?? 0,
+      items: (res.items ?? []).map(normalizeEstablishmentRecord),
+    };
+  } catch (err) {
+    if (!isPendingMigrationError(err)) throw err;
+    const res = await callRpc<{ total: number; items: EstablishmentRecord[] }>(
+      'admin_list_establishments',
+      {
+        p_search: search,
+        p_status: status,
+        p_limit: limit,
+        p_offset: offset,
+      },
+    );
+    return {
+      total: res.total ?? 0,
+      items: (res.items ?? []).map(normalizeEstablishmentRecord),
+    };
+  }
 }
 
 export interface EstablishmentMemberDetail {
@@ -283,9 +360,14 @@ export async function fetchEstablishmentDetail(
   tenantId: string,
 ): Promise<EstablishmentDetailResponse | null> {
   try {
-    return await callRpc<EstablishmentDetailResponse>('admin_get_establishment_detail', {
+    const detail = await callRpc<EstablishmentDetailResponse>('admin_get_establishment_detail', {
       p_tenant_id: tenantId,
     });
+    if (!detail) return null;
+    return {
+      ...detail,
+      establishment: normalizeEstablishmentRecord(detail.establishment),
+    };
   } catch (err) {
     if (isPendingMigrationError(err)) {
       return null;
@@ -297,11 +379,47 @@ export async function fetchEstablishmentDetail(
 export async function fetchPlansAndSubscriptions(
   status = 'all',
   search = '',
+  segment = 'all',
 ): Promise<{ plans: PlanRecord[]; subscriptions: AdminSubscriptionRecord[] }> {
-  return callRpc('admin_list_plans_and_subscriptions', {
-    p_status: status,
-    p_search: search,
-  });
+  const normalizedSegment = segment.trim().toLowerCase() || 'all';
+  try {
+    const res = await callRpc<{
+      plans: PlanRecord[];
+      subscriptions: AdminSubscriptionRecord[];
+    }>('admin_list_plans_and_subscriptions', {
+      p_status: status,
+      p_search: search,
+      p_segment: normalizedSegment,
+    });
+    return {
+      plans: res.plans ?? [],
+      subscriptions: (res.subscriptions ?? []).map((sub) => ({
+        ...sub,
+        business_segment: normalizeEstablishmentSegment(sub.business_segment),
+      })),
+    };
+  } catch (err) {
+    if (!isPendingMigrationError(err)) throw err;
+    const legacy = await callRpc<{
+      plans: PlanRecord[];
+      subscriptions: AdminSubscriptionRecord[];
+    }>('admin_list_plans_and_subscriptions', {
+      p_status: status,
+      p_search: search,
+    });
+    return {
+      plans: legacy.plans ?? [],
+      subscriptions: (legacy.subscriptions ?? [])
+        .map((sub) => ({
+          ...sub,
+          business_segment: normalizeEstablishmentSegment(sub.business_segment),
+        }))
+        .filter(
+          (sub) =>
+            normalizedSegment === 'all' || sub.business_segment === normalizedSegment,
+        ),
+    };
+  }
 }
 
 export async function updatePlan(params: {
@@ -362,18 +480,62 @@ export async function manageSubscriptionExpiry(params: {
   });
 }
 
-export async function fetchFinanceSummary(): Promise<FinanceSummary> {
-  return callRpc('admin_get_finance_summary');
+export async function fetchFinanceSummary(segment = 'all'): Promise<FinanceSummary> {
+  const normalizedSegment = segment.trim().toLowerCase() || 'all';
+  try {
+    const res = await callRpc<FinanceSummary>('admin_get_finance_summary', {
+      p_segment: normalizedSegment,
+    });
+    return {
+      ...res,
+      appliedSegment: res.appliedSegment ?? normalizedSegment,
+      bySegment: (res.bySegment ?? []).map((item) => ({
+        ...item,
+        segment: normalizeEstablishmentSegment(item.segment),
+      })),
+    };
+  } catch (err) {
+    if (!isPendingMigrationError(err)) throw err;
+    const legacy = await callRpc<FinanceSummary>('admin_get_finance_summary');
+    return {
+      ...legacy,
+      appliedSegment: normalizedSegment,
+    };
+  }
 }
 
 export async function fetchPayments(
   status = 'all',
   limit = 100,
+  segment = 'all',
 ): Promise<PlatformPaymentRecord[]> {
-  return callRpc('admin_list_payments', {
-    p_status: status,
-    p_limit: limit,
-  });
+  const normalizedSegment = segment.trim().toLowerCase() || 'all';
+  try {
+    const items = await callRpc<PlatformPaymentRecord[]>('admin_list_payments', {
+      p_status: status,
+      p_limit: limit,
+      p_segment: normalizedSegment,
+    });
+    return (items ?? []).map((pay) => ({
+      ...pay,
+      business_segment: normalizeEstablishmentSegment(pay.business_segment),
+    }));
+  } catch (err) {
+    if (!isPendingMigrationError(err)) throw err;
+    const legacy = await callRpc<PlatformPaymentRecord[]>('admin_list_payments', {
+      p_status: status,
+      p_limit: limit,
+    });
+    return (legacy ?? [])
+      .map((pay) => ({
+        ...pay,
+        business_segment: normalizeEstablishmentSegment(pay.business_segment),
+      }))
+      .filter(
+        (pay) =>
+          normalizedSegment === 'all' || pay.business_segment === normalizedSegment,
+      );
+  }
 }
 
 export async function recordManualPayment(params: {

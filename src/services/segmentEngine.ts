@@ -57,6 +57,14 @@ export const SEGMENT_REGISTRY: Record<BusinessSegment, SegmentConfig> = {
       comboLabel: 'Combo',
       itemPluralLabel: 'Produtos',
     },
+    adminDescriptor: {
+      pluralLabel: 'Lanchonetes',
+      adminSummary: 'Operação clássica de lanches, porções, combos e cardápio tradicional.',
+      usageHighlights: ['products', 'combos', 'sales', 'online_orders'],
+      allowAdminSegmentReassignment: false,
+      segmentLockExplanation:
+        'Segmento definido no cadastro/onboarding. Alteração bloqueada para preservar cardápio, combos e histórico operacional.',
+    },
     extensions: {
       legacyDefault: true,
     },
@@ -96,6 +104,14 @@ export const SEGMENT_REGISTRY: Record<BusinessSegment, SegmentConfig> = {
       catalogTitle: 'Produtos e Combos',
       comboLabel: 'Combo',
       itemPluralLabel: 'Bebidas e itens',
+    },
+    adminDescriptor: {
+      pluralLabel: 'Adegas',
+      adminSummary: 'Operação de adega com bebidas, packs/unidades, estoque integrado e combos.',
+      usageHighlights: ['products', 'combos', 'inventory', 'sales', 'online_orders'],
+      allowAdminSegmentReassignment: false,
+      segmentLockExplanation:
+        'Segmento definido no cadastro/onboarding. Alteração bloqueada para preservar estoque, unidades/embalagens e histórico fiscal/comercial.',
     },
     extensions: {
       preparedForInventoryEtapa3: true,

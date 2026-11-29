@@ -11,6 +11,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
+import { SegmentIndicator } from '../components/SegmentIndicator';
 import { StatusIndicator } from '../components/StatusIndicator';
 import {
   fetchEstablishments,
@@ -24,6 +25,7 @@ import {
   formatCurrencyCents,
   formatDateTimeBr,
 } from '../services/rbac';
+import { getRegisteredSegmentDescriptors } from '../services/segmentRegistry';
 import type {
   EstablishmentRecord,
   FinanceSummary,
@@ -48,6 +50,7 @@ export function FinanceView({
 }: FinanceViewProps) {
   const [summary, setSummary] = useState<FinanceSummary | null>(null);
   const [payments, setPayments] = useState<PlatformPaymentRecord[]>([]);
+  const [segmentFilter, setSegmentFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -73,8 +76,8 @@ export function FinanceView({
     setError(null);
     try {
       const [sumRes, payRes] = await Promise.all([
-        fetchFinanceSummary(),
-        fetchPayments(statusFilter, 150),
+        fetchFinanceSummary(segmentFilter),
+        fetchPayments(statusFilter, 150, segmentFilter),
       ]);
       setSummary(sumRes);
       setPayments(payRes);
@@ -87,7 +90,7 @@ export function FinanceView({
 
   useEffect(() => {
     void loadFinance();
-  }, [refreshTrigger, statusFilter]);
+  }, [refreshTrigger, statusFilter, segmentFilter]);
 
   const visiblePayments = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -170,16 +173,34 @@ export function FinanceView({
           </p>
         </div>
 
-        {canRecordManual && (
-          <button
-            type="button"
-            onClick={openManualModal}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B731] px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-[#e5a824] cursor-pointer whitespace-nowrap self-start"
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={segmentFilter}
+            onChange={(e) => setSegmentFilter(e.target.value)}
+            aria-label="Filtrar financeiro por segmento"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
           >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Registrar recebimento manual</span>
-          </button>
-        )}
+            <option value="all">Todos segmentos</option>
+            {getRegisteredSegmentDescriptors(
+              summary?.bySegment?.map((b) => b.segment),
+            ).map((seg) => (
+              <option key={seg.id} value={seg.id}>
+                {seg.pluralLabel}
+              </option>
+            ))}
+          </select>
+
+          {canRecordManual && (
+            <button
+              type="button"
+              onClick={openManualModal}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B731] px-3.5 py-2 text-xs font-semibold text-slate-900 hover:bg-[#e5a824] cursor-pointer whitespace-nowrap self-start"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Registrar recebimento manual</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-900 flex items-start gap-2.5">
@@ -259,6 +280,39 @@ export function FinanceView({
         </div>
       )}
 
+      {summary?.bySegment && summary.bySegment.length > 0 && (
+        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold text-slate-800">
+              Receita da Plataforma por Segmento (Assinaturas MGW — separado de vendas dos tenants)
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {summary.bySegment.map((segRow) => (
+              <div
+                key={segRow.segment}
+                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 flex items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <SegmentIndicator segment={segRow.segment} plural />
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {segRow.payingTenants} pagantes · acumulado {formatCurrencyCents(segRow.approvedTotalCents)}
+                  </p>
+                </div>
+                <div className="text-right font-mono tabular-nums">
+                  <p className="text-sm font-bold text-slate-900">
+                    {formatCurrencyCents(segRow.mrrCents)}
+                  </p>
+                  <p className="text-[11px] text-emerald-700">
+                    Mês: {formatCurrencyCents(segRow.approvedMonthCents)}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -323,6 +377,7 @@ export function FinanceView({
               <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Estabelecimento</th>
+                  <th className="px-4 py-2.5 font-medium">Segmento</th>
                   <th className="px-4 py-2.5 font-medium">Provedor / ID</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 font-medium text-right">Valor</th>
@@ -348,6 +403,9 @@ export function FinanceView({
                       <p className="font-mono text-[11px] text-slate-500">
                         {pay.payer_email || '—'}
                       </p>
+                    </td>
+                    <td className="px-4 py-2.5">
+                      <SegmentIndicator segment={pay.business_segment} />
                     </td>
                     <td className="px-4 py-2.5 font-mono text-slate-700">
                       {pay.provider}

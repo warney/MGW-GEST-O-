@@ -267,43 +267,81 @@ export function OrderDetailsModal({
             </div>
 
             <div className="divide-y divide-[#E8EAF0]">
-              {order.items.map((item) => (
-                <div
-                  key={item.id}
-                  className="px-4 py-3 flex items-start justify-between gap-3 text-xs"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <p className="font-semibold text-[#172033] text-[13px]">
-                      {item.quantity}x {item.itemName}
-                    </p>
-                    {item.selectedAddons?.map((group) => (
-                      <p key={group.groupId} className="text-[#4B5563]">
-                        <span className="font-semibold text-[#B45309]">
-                          {group.groupName}:
-                        </span>{' '}
-                        {group.options
-                          .map(
-                            (option) =>
-                              `${option.name}${
-                                option.price > 0
-                                  ? ` (+${formatCurrencyBRL(option.price)})`
-                                  : ''
-                              }`,
-                          )
-                          .join(', ')}
+              {order.items.map((item) => {
+                const factor = Number(item.conversionFactor ?? 1);
+                const cleanUnitLabel = (item.unitLabel || '').trim();
+                const showPresentation =
+                  item.itemKind === 'product' &&
+                  cleanUnitLabel.length > 0 &&
+                  (factor > 1 ||
+                    (cleanUnitLabel !== 'unidade' && cleanUnitLabel !== 'combo'));
+                const hasAdegaComboComponents =
+                  item.itemKind === 'combo' &&
+                  item.components?.some(
+                    (c) => Boolean(c.unitLabel) || Number(c.conversionFactor ?? 1) > 1,
+                  );
+
+                return (
+                  <div
+                    key={item.id}
+                    className="px-4 py-3 flex items-start justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <p className="font-semibold text-[#172033] text-[13px]">
+                        {item.quantity}x {item.itemName}
+                        {showPresentation ? (
+                          <span className="ml-1.5 inline-flex items-center px-2 py-0.5 rounded-md bg-[#F7F8FC] border border-[#E8EAF0] text-[11px] font-semibold text-[#4B5563]">
+                            {cleanUnitLabel}
+                            {factor > 1 && item.baseQuantity
+                              ? ` · ${item.baseQuantity} un base`
+                              : ''}
+                          </span>
+                        ) : null}
                       </p>
-                    ))}
-                    {item.itemNote && (
-                      <p className="text-[#B45309] font-medium">
-                        Observação: {item.itemNote}
-                      </p>
-                    )}
+                      {hasAdegaComboComponents && (
+                        <p className="text-[11px] text-[#4B5563]">
+                          Composição:{' '}
+                          {item.components
+                            .map((comp) => {
+                              const compQty = comp.quantityPerUnit * item.quantity;
+                              const unitSuffix =
+                                comp.unitLabel && comp.unitLabel !== 'unidade'
+                                  ? ` (${comp.unitLabel})`
+                                  : '';
+                              return `${compQty}x ${comp.productName}${unitSuffix}`;
+                            })
+                            .join(' + ')}
+                        </p>
+                      )}
+                      {item.selectedAddons?.map((group) => (
+                        <p key={group.groupId} className="text-[#4B5563]">
+                          <span className="font-semibold text-[#B45309]">
+                            {group.groupName}:
+                          </span>{' '}
+                          {group.options
+                            .map(
+                              (option) =>
+                                `${option.name}${
+                                  option.price > 0
+                                    ? ` (+${formatCurrencyBRL(option.price)})`
+                                    : ''
+                                }`,
+                            )
+                            .join(', ')}
+                        </p>
+                      ))}
+                      {item.itemNote && (
+                        <p className="text-[#B45309] font-medium">
+                          Observação: {item.itemNote}
+                        </p>
+                      )}
+                    </div>
+                    <span className="font-mono tabular-nums font-semibold text-[#172033] shrink-0">
+                      {formatCurrencyBRL(item.lineTotal)}
+                    </span>
                   </div>
-                  <span className="font-mono tabular-nums font-semibold text-[#172033] shrink-0">
-                    {formatCurrencyBRL(item.lineTotal)}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {(order.customerNote ||

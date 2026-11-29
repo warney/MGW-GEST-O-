@@ -27,9 +27,13 @@ import type {
   OnlineOrderItemSnapshot,
   OnlineOrderRecord,
   OnlineOrderStatus,
+  ProductCategoryRecord,
   ProductInput,
   ProductRecord,
+  PublicCatalogCategory,
   PublicCatalogCombo,
+  PublicCatalogComboComponent,
+  PublicCatalogPackagingOption,
   PublicCatalogProduct,
   PublicDeliveryRegion,
   PublicDigitalMenuPayload,
@@ -60,8 +64,18 @@ import type {
   ComboConsumptionRecord,
   ConsumeComboInput,
   ConsumeComboResult,
+  AdegaSaleInput,
+  AdegaSaleMutationResult,
+  AdegaSaleReversalInput,
+  SaleLineItemSnapshot,
+  SaleStatus,
 } from '../types/finance';
 import type { BusinessSegment } from '../types/segments';
+import {
+  calculateAdegaCartPlan,
+  createAdegaSaleIdempotencyKey,
+  normalizeSaleStatus,
+} from '../utils/adegaSales';
 import {
   buildComboComponentRowsFromDraft,
   createComboConsumptionIdempotencyKey,
@@ -152,8 +166,10 @@ interface DemoState {
   deliveryPricingSettings: DeliveryPricingSettings;
   inventory: InventoryDataBundle;
   businessSegment?: BusinessSegment;
+  productCategories?: ProductCategoryRecord[];
   nextOrderSeq: number;
   tokensByHash: Record<string, string>;
+  orderIdempotencyMap?: Record<string, string>;
 }
 
 const listeners = new Set<() => void>();
@@ -683,7 +699,7 @@ export const demoMutations = {
   },
   addCombo(input: ComboInput): string {
     const st = readDemoState();
-    const { preferredId, ...rest } = input;
+    const { preferredId, components: _ignoredComponents, ...rest } = input;
     const id =
       preferredId && preferredId.trim()
         ? preferredId.trim()
@@ -700,7 +716,7 @@ export const demoMutations = {
   },
   updateCombo(id: string, input: ComboInput) {
     const st = readDemoState();
-    const { preferredId: _ignored, ...rest } = input;
+    const { preferredId: _ignored, components: _ignoredComponents, ...rest } = input;
     writeDemoState({
       ...st,
       combos: st.combos.map((c) =>
@@ -809,6 +825,7 @@ export const demoMutations = {
       return {
         found: false,
         store: null,
+        categories: [],
         products: [],
         combos: [],
         deliveryPricing: null,
@@ -817,15 +834,95 @@ export const demoMutations = {
     }
     const segment: BusinessSegment =
       st.businessSegment === 'adega' ? 'adega' : 'lanchonete';
+    const inactiveCategories = new Set(
+      (st.productCategories || [])
+        .filter((cat) => !cat.active)
+        .map((cat) => cat.name.trim().toLowerCase()),
+    );
+    const categoryOrderMap = new Map(
+      (st.productCategories || []).map((cat) => [
+        cat.name.trim().toLowerCase(),
+        cat.sortOrder,
+      ]),
+    );
+    const categories: PublicCatalogCategory[] = (st.productCategories || [])
+      .filter((cat) => cat.active)
+      .slice()
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'))
+      .map((cat) => ({
+        id: cat.id,
+        name: cat.name,
+        sortOrder: cat.sortOrder,
+        active: cat.active,
+      }));
+    const balanceByProdId = new Map(
+      st.inventory.balances.map((b) => [b.productId, b]),
+    );
+    const prodById = new Map(st.products.map((p) => [p.id, p]));
+
     const products: PublicCatalogProduct[] = st.digitalMenu.isActive
-      ? st.products.filter((p) => p.active).map((p) => ({
-          id: p.id,
-          name: p.name,
-          category: p.category,
-          unitPrice: p.unitPrice,
-          countsAsXSalada: p.countsAsXSalada,
-          imageUrl: p.imageUrl,
-        }))
+      ? st.products
+          .filter(
+            (p) =>
+              p.active &&
+              !inactiveCategories.has((p.category || '').trim().toLowerCase()),
+          )
+          .slice()
+          .sort((a, b) => {
+            const ao = categoryOrderMap.get((a.category || '').trim().toLowerCase()) ?? 999999;
+            const bo = categoryOrderMap.get((b.category || '').trim().toLowerCase()) ?? 999999;
+            if (ao !== bo) return ao - bo;
+            return a.name.localeCompare(b.name, 'pt-BR');
+          })
+          .map((p) => {
+            if (segment !== 'adega') {
+              return {
+                id: p.id,
+                name: p.name,
+                category: p.category,
+                unitPrice: p.unitPrice,
+                countsAsXSalada: p.countsAsXSalada,
+                imageUrl: p.imageUrl,
+              };
+            }
+            const bal = balanceByProdId.get(p.id);
+            const packagingOptions: PublicCatalogPackagingOption[] =
+              st.inventory.packagingConversions
+                .filter((ipc) => ipc.productId === p.id && ipc.active)
+                .slice()
+                .sort(
+                  (a, b) =>
+                    a.factorToBase - b.factorToBase ||
+                    a.packageLabel.localeCompare(b.packageLabel, 'pt-BR'),
+                )
+                .map((ipc) => ({
+                  id: ipc.id,
+                  packageLabel: ipc.packageLabel,
+                  packageType: ipc.packageType,
+                  factorToBase: ipc.factorToBase,
+                  active: ipc.active,
+                }));
+
+            return {
+              id: p.id,
+              name: p.name,
+              category: p.category,
+              unitPrice: p.unitPrice,
+              countsAsXSalada: false,
+              imageUrl: p.imageUrl,
+              description: p.description || '',
+              brand: p.brand || '',
+              barcode: p.barcode ?? null,
+              volumeValue: p.volumeValue ?? null,
+              volumeUnit: p.volumeUnit ?? null,
+              saleUnit: p.saleUnit || 'unidade',
+              packageType: p.packageType || 'individual',
+              unitsPerPackage: Math.max(1, p.unitsPerPackage || 1),
+              availableQty: roundQty(bal?.availableQty ?? 0),
+              allowNegativeStock: Boolean(bal?.allowNegativeStock),
+              packagingOptions,
+            };
+          })
       : [];
     const combos: PublicCatalogCombo[] = st.digitalMenu.isActive
       ? st.combos.filter((c) => c.active).map((c) => {
@@ -845,12 +942,38 @@ export const demoMutations = {
             balances: st.inventory.balances,
             requestedQuantity: 1,
           });
+          const components: PublicCatalogComboComponent[] =
+            c.components && c.components.length > 0
+              ? c.components.map((comp) => {
+                  const cp = prodById.get(comp.productId);
+                  return {
+                    id: comp.id,
+                    productId: comp.productId,
+                    productName: cp?.name || 'Componente',
+                    unitLabel: comp.unitLabel || cp?.saleUnit || 'unidade',
+                    quantity: comp.quantity,
+                    conversionFactor: comp.conversionFactor,
+                    baseQuantity: comp.baseQuantity,
+                  };
+                })
+              : c.items.map((item) => {
+                  const cp = prodById.get(item.productId);
+                  return {
+                    productId: item.productId,
+                    productName: cp?.name || item.productName,
+                    unitLabel: cp?.saleUnit || 'unidade',
+                    quantity: item.quantity,
+                    conversionFactor: 1,
+                    baseQuantity: item.quantity,
+                  };
+                });
           return {
             id: c.id,
             name: c.name,
             description: c.description,
             category: c.category || undefined,
             items: c.items,
+            components,
             salePrice: c.salePrice,
             imageUrl: c.imageUrl,
             isAvailable: availability.available,
@@ -882,6 +1005,7 @@ export const demoMutations = {
         timezone: st.settings.timezone || DEFAULT_SHOP_TIMEZONE,
         businessSegment: segment,
       },
+      categories,
       products,
       combos,
       deliveryPricing: {
@@ -898,8 +1022,39 @@ export const demoMutations = {
   },
   async createPublicOrder(payload: CreatePublicOrderPayload): Promise<CreatePublicOrderResponse> {
     const st = readDemoState();
-    const activeProds = st.products.filter((p) => p.active);
-    const activeCombos = st.combos.filter((c) => c.active);
+    const segment: BusinessSegment =
+      st.businessSegment === 'adega' ? 'adega' : 'lanchonete';
+    const cleanIdempotency = (payload.idempotencyKey || '').trim().slice(0, 80);
+    if (cleanIdempotency) {
+      const existingId = st.orderIdempotencyMap?.[cleanIdempotency];
+      const existingOrder = existingId
+        ? st.orders.find((o) => o.id === existingId)
+        : undefined;
+      if (existingOrder) {
+        return {
+          duplicate: true,
+          orderId: existingOrder.id,
+          orderNumber: existingOrder.orderNumber,
+          orderCode: existingOrder.orderCode,
+          trackingToken: '',
+          status: existingOrder.status,
+          subtotalAmount: existingOrder.subtotalAmount,
+          deliveryFee: existingOrder.deliveryFee,
+          totalAmount: existingOrder.totalAmount,
+          deliveryRegionName: existingOrder.deliveryRegionName,
+          deliveryNeighborhood: existingOrder.deliveryNeighborhood,
+          deliveryCity: existingOrder.deliveryCity,
+          deliveryFeeRule: existingOrder.deliveryFeeRule,
+          deliveryFreeApplied: existingOrder.deliveryFreeApplied,
+        };
+      }
+    }
+
+    const menuView = this.fetchPublicMenu(payload.slug);
+    const activeProds: PublicCatalogProduct[] = menuView.products;
+    const activeCombos: PublicCatalogCombo[] = menuView.combos;
+    const rawProds = st.products.filter((p) => p.active);
+    const rawCombos = st.combos.filter((c) => c.active);
     const baseSummary = computeCartSummary(
       payload.items,
       activeProds,
@@ -927,8 +1082,37 @@ export const demoMutations = {
       payload.fulfillmentType,
       coverage,
     );
-    const check = validateCheckoutPayload(payload, summary, st.digitalMenu, coverage);
+    const check = validateCheckoutPayload(
+      payload,
+      summary,
+      st.digitalMenu,
+      coverage,
+      { businessSegment: segment },
+    );
     if (!check.valid) throw new Error(check.error || 'Pedido inválido.');
+
+    if (segment === 'adega') {
+      const stockPlan = calculateAdegaCartPlan({
+        lines: summary.lines.map((l, idx) => ({
+          lineKey: `pub_${idx}`,
+          kind: l.kind,
+          refId: l.id,
+          quantity: l.quantity,
+          conversionSource: l.conversionSource,
+          packagingConversionId: l.packagingConversionId,
+        })),
+        products: st.products,
+        combos: st.combos,
+        balances: st.inventory.balances,
+        packagingConversions: st.inventory.packagingConversions,
+        discountAmount: 0,
+      });
+      if (!stockPlan.valid) {
+        throw new Error(
+          stockPlan.blockingErrors[0] || 'Estoque insuficiente para os itens solicitados.',
+        );
+      }
+    }
 
     const trackingToken = generateTrackingSecretToken();
     const tokenHash = await sha256Hex(trackingToken);
@@ -936,12 +1120,35 @@ export const demoMutations = {
     const orderCode = trackingToken.slice(0, 6).toUpperCase();
     const orderId = `demo_order_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const now = Date.now();
-    const comboMap = new Map(activeCombos.map((c) => [c.id, c]));
-    const prodMap = new Map(activeProds.map((p) => [p.id, p]));
+    const comboMap = new Map(rawCombos.map((c) => [c.id, c]));
+    const prodMap = new Map(rawProds.map((p) => [p.id, p]));
 
     const items: OnlineOrderItemSnapshot[] = summary.lines.map((l, idx) => {
       if (l.kind === 'combo') {
         const c = comboMap.get(l.id);
+        const adegaComps =
+          segment === 'adega' && c?.components && c.components.length > 0
+            ? c.components.map((comp) => {
+                const cp = prodMap.get(comp.productId);
+                return {
+                  productId: comp.productId,
+                  productName: cp?.name || 'Componente',
+                  quantityPerUnit: comp.quantity,
+                  totalQuantity: roundQty(comp.baseQuantity * l.quantity),
+                  baseQuantity: roundQty(comp.baseQuantity * l.quantity),
+                  unitLabel: comp.unitLabel || cp?.saleUnit || 'unidade',
+                  conversionFactor: comp.conversionFactor,
+                  packagingConversionId: comp.packagingConversionId ?? null,
+                  countsAsXSalada: false,
+                };
+              })
+            : (c?.items ?? []).map((comp) => ({
+                productId: comp.productId,
+                productName: comp.productName,
+                quantityPerUnit: comp.quantity,
+                totalQuantity: comp.quantity * l.quantity,
+                countsAsXSalada: comp.countsAsXSalada,
+              }));
         return {
           id: `dit_${idx}`,
           itemKind: 'combo',
@@ -953,13 +1160,12 @@ export const demoMutations = {
           selectedAddons: [],
           estimatedUnitCost: c?.estimatedCost ?? 0,
           xSaladasPerUnit: l.xSaladasPerUnit,
-          components: (c?.items ?? []).map((comp) => ({
-            productId: comp.productId,
-            productName: comp.productName,
-            quantityPerUnit: comp.quantity,
-            totalQuantity: comp.quantity * l.quantity,
-            countsAsXSalada: comp.countsAsXSalada,
-          })),
+          unitLabel: l.unitLabel,
+          conversionFactor: l.conversionFactor,
+          conversionSource: l.conversionSource,
+          packagingConversionId: l.packagingConversionId,
+          baseQuantity: l.baseQuantity,
+          components: adegaComps,
           itemNote: l.note,
         };
       }
@@ -972,15 +1178,24 @@ export const demoMutations = {
         quantity: l.quantity,
         unitPrice: l.unitPrice,
         lineTotal: l.lineTotal,
-        selectedAddons: [],
+        selectedAddons: l.selectedAddons,
         estimatedUnitCost: 0,
         xSaladasPerUnit: l.xSaladasPerUnit,
+        unitLabel: l.unitLabel,
+        conversionFactor: l.conversionFactor,
+        conversionSource: l.conversionSource,
+        packagingConversionId: l.packagingConversionId,
+        baseQuantity: l.baseQuantity,
         components: [
           {
             productId: p?.id ?? l.id,
             productName: l.name,
-            quantityPerUnit: 1,
-            totalQuantity: l.quantity,
+            quantityPerUnit: l.conversionFactor,
+            totalQuantity: l.baseQuantity,
+            baseQuantity: l.baseQuantity,
+            unitLabel: l.unitLabel,
+            conversionFactor: l.conversionFactor,
+            packagingConversionId: l.packagingConversionId,
             countsAsXSalada: Boolean(p?.countsAsXSalada),
           },
         ],
@@ -1119,6 +1334,9 @@ export const demoMutations = {
       customerAddresses: nextAddresses,
       nextOrderSeq: orderNumber + 1,
       tokensByHash: { ...st.tokensByHash, [tokenHash]: orderId },
+      orderIdempotencyMap: cleanIdempotency
+        ? { ...(st.orderIdempotencyMap || {}), [cleanIdempotency]: orderId }
+        : st.orderIdempotencyMap,
     });
 
     return {
@@ -1183,6 +1401,9 @@ export const demoMutations = {
         quantity: it.quantity,
         unitPrice: it.unitPrice,
         lineTotal: it.lineTotal,
+        unitLabel: it.unitLabel,
+        conversionFactor: it.conversionFactor,
+        baseQuantity: it.baseQuantity,
         selectedAddons: it.selectedAddons || [],
         itemNote: it.itemNote,
       })),
@@ -1236,12 +1457,14 @@ export const demoMutations = {
     if (!check.valid) throw new Error(check.error || 'Transição inválida.');
 
     const now = Date.now();
-    const { updatedOrder, nextSales } = applyOrderStatusStep(
+    const { updatedOrder, nextSales, nextInventory } = applyOrderStatusStepWithInventory(
+      st,
       order,
       nextStatus,
       reason,
       now,
       st.sales,
+      st.inventory,
     );
 
     let nextDispatches = st.dispatches;
@@ -1358,6 +1581,7 @@ export const demoMutations = {
       ...st,
       orders: st.orders.map((o) => (o.id === orderId ? updatedOrder : o)),
       sales: nextSales,
+      inventory: nextInventory,
       dispatches: nextDispatches,
       dispatchHistory: nextDispatchHistory,
     });
@@ -2122,12 +2346,22 @@ export const demoMutations = {
 
     const now = Date.now();
     let nextSales = st.sales;
+    let nextInventory = st.inventory;
 
     const advanceOrderIfNeeded = (target: OnlineOrderStatus) => {
       if (!order) return;
-      const res = applyOrderStatusStep(order, target, '', now, nextSales);
+      const res = applyOrderStatusStepWithInventory(
+        st,
+        order,
+        target,
+        '',
+        now,
+        nextSales,
+        nextInventory,
+      );
       order = res.updatedOrder;
       nextSales = res.nextSales;
+      nextInventory = res.nextInventory;
     };
 
     if (order.status === 'received') {
@@ -2164,6 +2398,7 @@ export const demoMutations = {
       ...st,
       orders: st.orders.map((o) => (o.id === order!.id ? order! : o)),
       sales: nextSales,
+      inventory: nextInventory,
       dispatches: st.dispatches.map((d) =>
         d.id === current.id
           ? {
@@ -3282,13 +3517,35 @@ export const demoMutations = {
       throw new Error('Quantidade de combos para consumo deve ser maior que zero.');
     }
 
+    const rawKey = input.idempotencyKey;
+    const trimmedKey =
+      rawKey !== undefined ? String(rawKey).trim().slice(0, 120) : '';
+    if (rawKey !== undefined && trimmedKey.length < 8) {
+      throw new Error(
+        'Chave de idempotência obrigatória (mínimo de 8 caracteres) para consumir combo.',
+      );
+    }
     const key =
-      input.idempotencyKey?.trim() ||
-      createComboConsumptionIdempotencyKey('cmb');
+      rawKey !== undefined
+        ? trimmedKey
+        : createComboConsumptionIdempotencyKey('cmb').slice(0, 120);
+
+    const originType = input.originType || 'combo_consumption';
+    const originId = input.originId ?? null;
 
     const existingList = st.inventory.comboConsumptions || [];
     const existing = existingList.find((c) => c.idempotencyKey === key);
     if (existing) {
+      if (
+        existing.comboId !== input.comboId ||
+        existing.comboQuantity !== qty ||
+        existing.originType !== originType ||
+        (existing.originId ?? null) !== originId
+      ) {
+        throw new Error(
+          'Chave de idempotência já utilizada com dados diferentes. Gere uma nova chave para esta operação.',
+        );
+      }
       return {
         consumptionId: existing.id,
         comboId: existing.comboId || input.comboId,
@@ -3326,8 +3583,6 @@ export const demoMutations = {
     }
 
     const consumptionId = `demo_cmb_cons_${now}_${Math.random().toString(36).slice(2, 7)}`;
-    const originType = input.originType || 'combo_consumption';
-    const originId = input.originId ?? null;
     const cleanNotes = String(input.notes || '').trim().slice(0, 600);
 
     const productMap = new Map(st.products.map((p) => [p.id, p]));
@@ -3473,6 +3728,576 @@ export const demoMutations = {
       movements: resultMovements,
     };
   },
+  createAdegaSale(
+    input: AdegaSaleInput,
+    actorEmail = 'demo@mgw.com',
+  ): AdegaSaleMutationResult {
+    const st = readDemoState();
+    const now = Date.now();
+    const key =
+      input.idempotencyKey && input.idempotencyKey.trim().length >= 8
+        ? input.idempotencyKey.trim().slice(0, 120)
+        : createAdegaSaleIdempotencyKey('adg_sale');
+
+    const existing = st.sales.find((s) => s.idempotencyKey === key);
+    if (existing) {
+      const normalizedDiscount = roundCurrency(
+        Math.max(0, Number(input.discountAmount) || 0),
+      );
+      const existingSignature = JSON.stringify({
+        date: existing.date,
+        paymentMethod: existing.paymentMethod,
+        discountAmount: roundCurrency(existing.discountAmount ?? 0),
+        items: (existing.items ?? []).map((it) => ({
+          kind: it.kind,
+          refId: it.refId,
+          quantity: roundQty(it.quantity),
+          conversionSource: it.conversionSource ?? 'base',
+          packagingConversionId: it.packagingConversionId ?? null,
+        })),
+      });
+      const incomingSignature = JSON.stringify({
+        date: input.date,
+        paymentMethod: input.paymentMethod,
+        discountAmount: normalizedDiscount,
+        items: input.items.map((it) => ({
+          kind: it.kind,
+          refId: it.refId,
+          quantity: roundQty(it.quantity),
+          conversionSource: it.conversionSource ?? 'base',
+          packagingConversionId: it.packagingConversionId ?? null,
+        })),
+      });
+      if (existingSignature !== incomingSignature) {
+        throw new Error(
+          'Esta chave de idempotência já foi utilizada em uma venda com dados diferentes.',
+        );
+      }
+      return {
+        sale: existing,
+        duplicate: true,
+      };
+    }
+
+    const plan = calculateAdegaCartPlan({
+      lines: input.items.map((item, idx) => ({
+        lineKey: `line_${idx}`,
+        kind: item.kind,
+        refId: item.refId,
+        quantity: item.quantity,
+        conversionSource: item.conversionSource,
+        packagingConversionId: item.packagingConversionId ?? null,
+      })),
+      products: st.products,
+      combos: st.combos,
+      balances: st.inventory.balances,
+      packagingConversions: st.inventory.packagingConversions,
+      discountAmount: input.discountAmount ?? 0,
+    });
+
+    if (!plan.valid) {
+      throw new Error(plan.blockingErrors[0] || 'Não foi possível validar a venda da adega.');
+    }
+
+    const saleId = `demo_adega_sale_${now}_${Math.random().toString(36).slice(2, 7)}`;
+    const deductionResult = deductInventoryForAdegaLines({
+      inventory: st.inventory,
+      products: st.products,
+      snapshotItems: plan.snapshotItems,
+      saleId,
+      originType: 'sale',
+      baseKey: key,
+      now,
+      actorEmail,
+    });
+
+    const totalQtyInt = Math.max(
+      1,
+      plan.snapshotItems.reduce((acc, it) => acc + Math.max(1, Math.ceil(it.quantity)), 0),
+    );
+    const combosCount = plan.snapshotItems
+      .filter((it) => it.kind === 'combo')
+      .reduce((acc, it) => acc + Math.trunc(it.quantity), 0);
+    const hasCombo = plan.snapshotItems.some((it) => it.kind === 'combo');
+    const hasProduct = plan.snapshotItems.some((it) => it.kind === 'product');
+    const saleMode = hasCombo && hasProduct ? 'mixed' : hasCombo ? 'combo' : 'individual';
+
+    const sale: SaleRecord = {
+      id: saleId,
+      ownerId: actorEmail,
+      date: input.date,
+      quantity: totalQtyInt,
+      unitPrice: roundCurrency(plan.totalAmount / totalQtyInt),
+      totalAmount: plan.totalAmount,
+      subtotalAmount: plan.subtotalAmount,
+      discountAmount: plan.discountAmount,
+      status: 'completed',
+      stockDeducted: true,
+      stockReturned: false,
+      idempotencyKey: key,
+      paymentMethod: input.paymentMethod,
+      note: (input.note || '').trim().slice(0, 240),
+      saleMode,
+      xSaladaCount: 0,
+      combosCount,
+      items: plan.snapshotItems,
+      saleOrigin: 'manual',
+      onlineOrderId: null,
+      deliveryFee: 0,
+      customerId: input.customerId ?? null,
+      customerName: (input.customerName || '').trim(),
+      customerAddress: (input.customerAddress || '').trim(),
+      customerNumber: (input.customerNumber || '').trim(),
+      customerNeighborhood: (input.customerNeighborhood || '').trim(),
+      customerComplement: (input.customerComplement || '').trim(),
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+
+    writeDemoState({
+      ...st,
+      sales: [sale, ...st.sales],
+      inventory: deductionResult,
+    });
+
+    return { sale, duplicate: false };
+  },
+  reverseAdegaSale(
+    input: AdegaSaleReversalInput,
+    actorEmail = 'demo@mgw.com',
+  ): AdegaSaleMutationResult {
+    const st = readDemoState();
+    const now = Date.now();
+    const target = st.sales.find((s) => s.id === input.saleId);
+    if (!target) {
+      throw new Error('Venda não encontrada.');
+    }
+    const reason = (input.reason || '').trim().slice(0, 300);
+    if (reason.length < 3) {
+      throw new Error('Informe o motivo do cancelamento/estorno (mínimo 3 caracteres).');
+    }
+
+    const targetStatus: SaleStatus =
+      input.action === 'refunded' ? 'refunded' : 'cancelled';
+    const currentStatus = normalizeSaleStatus(target.status);
+    if (currentStatus !== 'completed') {
+      if (currentStatus === targetStatus && target.stockReturned) {
+        return { sale: target, duplicate: true };
+      }
+      throw new Error(
+        `Esta venda já foi cancelada ou estornada (${currentStatus}) e não permite nova devolução de estoque.`,
+      );
+    }
+    if (target.stockReturned) {
+      throw new Error('O estoque desta venda já foi devolvido anteriormente.');
+    }
+
+    let nextInventory = st.inventory;
+    if (target.stockDeducted && target.items && target.items.length > 0) {
+      const productMap = new Map(st.products.map((p) => [p.id, p]));
+      let nextBalances = [...st.inventory.balances];
+      const returnMovements: InventoryMovementRecord[] = [];
+
+      const allocList: Array<{
+        keySuffix: string;
+        productId: string;
+        productName: string;
+        inputQty: number;
+        unitLabel: string;
+        conversionFactor: number;
+        baseQty: number;
+        packagingConversionId: string | null;
+      }> = [];
+
+      target.items.forEach((line, lineIdx) => {
+        if (line.kind === 'product') {
+          const factor = roundQty(line.conversionFactor || 1);
+          const baseQty = roundQty(line.baseQuantity ?? line.quantity * factor);
+          allocList.push({
+            keySuffix: `p_${lineIdx}_${line.refId}`,
+            productId: line.refId,
+            productName: line.name,
+            inputQty: roundQty(line.quantity),
+            unitLabel: line.unitLabel || 'unidade',
+            conversionFactor: factor,
+            baseQty,
+            packagingConversionId: line.packagingConversionId ?? null,
+          });
+        } else {
+          for (const comp of line.components || []) {
+            const factor = roundQty(comp.conversionFactor || 1);
+            const baseQty = roundQty(comp.baseQuantity ?? comp.totalQuantity);
+            allocList.push({
+              keySuffix: `cc_${lineIdx}_${comp.productId}`,
+              productId: comp.productId,
+              productName: comp.productName,
+              inputQty: roundQty(comp.quantityPerUnit * line.quantity),
+              unitLabel: comp.unitLabel || 'unidade',
+              conversionFactor: factor,
+              baseQty,
+              packagingConversionId: comp.packagingConversionId ?? null,
+            });
+          }
+        }
+      });
+
+      allocList.sort((a, b) => a.productId.localeCompare(b.productId));
+
+      for (const alloc of allocList) {
+        const prod = productMap.get(alloc.productId);
+        const bal = nextBalances.find((b) => b.productId === alloc.productId);
+        const prevQty = roundQty(bal?.availableQty ?? 0);
+        const nextQty = roundQty(prevQty + alloc.baseQty);
+        const unitCost = resolveComponentUnitCost(prod || { costPrice: 0 }, bal);
+        const totalCost = roundCurrency(alloc.baseQty * unitCost);
+        const movId = `demo_mov_ret_${now}_${alloc.keySuffix}`;
+
+        returnMovements.push({
+          id: movId,
+          tenantId: 'demo-tenant',
+          productId: alloc.productId,
+          movementType: 'sale_return',
+          direction: 'in',
+          inputQuantity: alloc.inputQty,
+          inputUnit: alloc.unitLabel,
+          conversionFactorUsed: alloc.conversionFactor,
+          baseQuantity: alloc.baseQty,
+          previousBalance: prevQty,
+          newBalance: nextQty,
+          unitCost,
+          totalCost,
+          previousAvgCost: bal?.averageUnitCost ?? unitCost,
+          newAvgCost: bal?.averageUnitCost ?? unitCost,
+          reason: `${targetStatus === 'refunded' ? 'Estorno de venda' : 'Cancelamento de venda'}: ${alloc.productName} · ${reason}`,
+          notes: reason,
+          originType: 'return',
+          originId: target.id,
+          supplierId: null,
+          packagingConversionId: alloc.packagingConversionId,
+          idempotencyKey: `sale_ret:${target.id}:${alloc.keySuffix}`,
+          actorUserId: 'demo-owner',
+          actorEmail,
+          createdAtMs: now,
+        });
+
+        const updatedBal: InventoryBalanceRecord = bal
+          ? { ...bal, availableQty: nextQty, updatedAtMs: now }
+          : {
+              id: `demo_bal_${alloc.productId}`,
+              tenantId: 'demo-tenant',
+              productId: alloc.productId,
+              availableQty: nextQty,
+              reservedQty: 0,
+              minStockQty: 0,
+              averageUnitCost: unitCost,
+              lastCostPrice: unitCost,
+              allowNegativeStock: false,
+              createdAtMs: now,
+              updatedAtMs: now,
+            };
+
+        nextBalances = bal
+          ? nextBalances.map((b) => (b.productId === alloc.productId ? updatedBal : b))
+          : [...nextBalances, updatedBal];
+      }
+
+      nextInventory = {
+        ...st.inventory,
+        balances: nextBalances,
+        movements: [...returnMovements, ...st.inventory.movements],
+      };
+    }
+
+    const updatedSale: SaleRecord = {
+      ...target,
+      status: targetStatus,
+      stockReturned: Boolean(target.stockDeducted),
+      cancelledAtMs: targetStatus === 'cancelled' ? now : target.cancelledAtMs ?? null,
+      cancelledReason: targetStatus === 'cancelled' ? reason : target.cancelledReason ?? '',
+      cancelledByEmail: targetStatus === 'cancelled' ? actorEmail : target.cancelledByEmail ?? '',
+      refundedAtMs: targetStatus === 'refunded' ? now : target.refundedAtMs ?? null,
+      refundReason: targetStatus === 'refunded' ? reason : target.refundReason ?? '',
+      refundedByEmail: targetStatus === 'refunded' ? actorEmail : target.refundedByEmail ?? '',
+      updatedAtMs: now,
+    };
+
+    writeDemoState({
+      ...st,
+      sales: st.sales.map((s) => (s.id === target.id ? updatedSale : s)),
+      inventory: nextInventory,
+    });
+
+    return { sale: updatedSale, duplicate: false };
+  },
 };
+
+function deductInventoryForAdegaLines(params: {
+  inventory: InventoryDataBundle;
+  products: ProductRecord[];
+  snapshotItems: SaleLineItemSnapshot[];
+  saleId: string;
+  originType: 'sale' | 'online_order';
+  baseKey: string;
+  now: number;
+  actorEmail: string;
+}): InventoryDataBundle {
+  const productMap = new Map(params.products.map((p) => [p.id, p]));
+  let nextBalances = [...params.inventory.balances];
+  const createdMovements: InventoryMovementRecord[] = [];
+  const createdConsumptions: ComboConsumptionRecord[] = [];
+
+  params.snapshotItems.forEach((line, lineIdx) => {
+    if (line.kind === 'product') {
+      const prod = productMap.get(line.refId);
+      const bal = nextBalances.find((b) => b.productId === line.refId);
+      const factor = roundQty(line.conversionFactor || 1);
+      const baseQty = roundQty(line.baseQuantity ?? line.quantity * factor);
+      const prevQty = roundQty(bal?.availableQty ?? 0);
+      const nextQty = roundQty(prevQty - baseQty);
+      const unitCost = resolveComponentUnitCost(prod || { costPrice: 0 }, bal);
+      const totalCost = roundCurrency(baseQty * unitCost);
+      const movId = `demo_mov_sale_${params.now}_${lineIdx}_${line.refId}`;
+
+      createdMovements.push({
+        id: movId,
+        tenantId: 'demo-tenant',
+        productId: line.refId,
+        movementType: 'sale_exit',
+        direction: 'out',
+        inputQuantity: roundQty(line.quantity),
+        inputUnit: line.unitLabel || prod?.saleUnit || 'unidade',
+        conversionFactorUsed: factor,
+        baseQuantity: baseQty,
+        previousBalance: prevQty,
+        newBalance: nextQty,
+        unitCost,
+        totalCost,
+        previousAvgCost: bal?.averageUnitCost ?? unitCost,
+        newAvgCost: bal?.averageUnitCost ?? unitCost,
+        reason: `Saída por venda (${line.quantity} ${line.unitLabel || 'un'}): ${line.name}`,
+        notes: '',
+        originType: params.originType,
+        originId: params.saleId,
+        supplierId: null,
+        packagingConversionId: line.packagingConversionId ?? null,
+        idempotencyKey: `${params.baseKey}:p:${lineIdx}:${line.refId}`,
+        actorUserId: 'demo-owner',
+        actorEmail: params.actorEmail,
+        createdAtMs: params.now,
+      });
+
+      const updatedBal: InventoryBalanceRecord = bal
+        ? { ...bal, availableQty: nextQty, updatedAtMs: params.now }
+        : {
+            id: `demo_bal_${line.refId}`,
+            tenantId: 'demo-tenant',
+            productId: line.refId,
+            availableQty: nextQty,
+            reservedQty: 0,
+            minStockQty: 0,
+            averageUnitCost: unitCost,
+            lastCostPrice: unitCost,
+            allowNegativeStock: false,
+            createdAtMs: params.now,
+            updatedAtMs: params.now,
+          };
+
+      nextBalances = bal
+        ? nextBalances.map((b) => (b.productId === line.refId ? updatedBal : b))
+        : [...nextBalances, updatedBal];
+    } else {
+      const consId = `demo_cmb_sale_${params.now}_${lineIdx}_${line.refId}`;
+      const consItems: ComboConsumptionItemSnapshot[] = [];
+      let comboCostTotal = 0;
+
+      const sortedComps = [...(line.components || [])].sort((a, b) =>
+        a.productId.localeCompare(b.productId),
+      );
+      for (const comp of sortedComps) {
+        const prod = productMap.get(comp.productId);
+        const bal = nextBalances.find((b) => b.productId === comp.productId);
+        const factor = roundQty(comp.conversionFactor || 1);
+        const baseQty = roundQty(comp.baseQuantity ?? comp.totalQuantity);
+        const prevQty = roundQty(bal?.availableQty ?? 0);
+        const nextQty = roundQty(prevQty - baseQty);
+        const unitCost = resolveComponentUnitCost(prod || { costPrice: 0 }, bal);
+        const lineCost = roundCurrency(baseQty * unitCost);
+        comboCostTotal = roundCurrency(comboCostTotal + lineCost);
+        const movId = `demo_mov_cmb_sale_${params.now}_${lineIdx}_${comp.productId}`;
+
+        createdMovements.push({
+          id: movId,
+          tenantId: 'demo-tenant',
+          productId: comp.productId,
+          movementType: 'combo_consumption',
+          direction: 'out',
+          inputQuantity: roundQty(comp.quantityPerUnit * line.quantity),
+          inputUnit: comp.unitLabel || prod?.saleUnit || 'unidade',
+          conversionFactorUsed: factor,
+          baseQuantity: baseQty,
+          previousBalance: prevQty,
+          newBalance: nextQty,
+          unitCost,
+          totalCost: lineCost,
+          previousAvgCost: bal?.averageUnitCost ?? unitCost,
+          newAvgCost: bal?.averageUnitCost ?? unitCost,
+          reason: `Consumo de combo na venda (${line.quantity}x): ${line.name}`,
+          notes: '',
+          originType: params.originType,
+          originId: params.saleId,
+          supplierId: null,
+          packagingConversionId: comp.packagingConversionId ?? null,
+          idempotencyKey: `${params.baseKey}:cc:${lineIdx}:${comp.productId}`,
+          actorUserId: 'demo-owner',
+          actorEmail: params.actorEmail,
+          createdAtMs: params.now,
+        });
+
+        const updatedBal: InventoryBalanceRecord = bal
+          ? { ...bal, availableQty: nextQty, updatedAtMs: params.now }
+          : {
+              id: `demo_bal_${comp.productId}`,
+              tenantId: 'demo-tenant',
+              productId: comp.productId,
+              availableQty: nextQty,
+              reservedQty: 0,
+              minStockQty: 0,
+              averageUnitCost: unitCost,
+              lastCostPrice: unitCost,
+              allowNegativeStock: false,
+              createdAtMs: params.now,
+              updatedAtMs: params.now,
+            };
+
+        nextBalances = bal
+          ? nextBalances.map((b) => (b.productId === comp.productId ? updatedBal : b))
+          : [...nextBalances, updatedBal];
+
+        consItems.push({
+          id: `demo_cmb_sale_item_${params.now}_${lineIdx}_${comp.productId}`,
+          tenantId: 'demo-tenant',
+          consumptionId: consId,
+          productId: comp.productId,
+          productNameSnapshot: comp.productName,
+          componentQtyPerCombo: roundQty(comp.quantityPerUnit),
+          unitLabel: comp.unitLabel || prod?.saleUnit || 'unidade',
+          conversionFactor: factor,
+          baseQtyPerCombo: roundQty(comp.quantityPerUnit * factor),
+          totalBaseQtyDeducted: baseQty,
+          unitCostSnapshot: unitCost,
+          totalCostSnapshot: lineCost,
+          movementId: movId,
+          createdAtMs: params.now,
+        });
+      }
+
+      createdConsumptions.push({
+        id: consId,
+        tenantId: 'demo-tenant',
+        comboId: line.refId,
+        comboNameSnapshot: line.name,
+        comboQuantity: line.quantity,
+        salePriceSnapshot: line.unitPrice,
+        totalCostSnapshot: comboCostTotal,
+        originType: params.originType,
+        originId: params.saleId,
+        notes: 'Baixa automática integrada à venda',
+        idempotencyKey: `${params.baseKey}:c:${lineIdx}:${line.refId}`,
+        actorUserId: 'demo-owner',
+        actorEmail: params.actorEmail,
+        createdAtMs: params.now,
+        items: consItems,
+      });
+    }
+  });
+
+  return {
+    ...params.inventory,
+    balances: nextBalances,
+    movements: [...createdMovements, ...params.inventory.movements],
+    comboConsumptions: [
+      ...createdConsumptions,
+      ...(params.inventory.comboConsumptions || []),
+    ],
+  };
+}
+
+function applyOrderStatusStepWithInventory(
+  st: DemoState,
+  order: OnlineOrderRecord,
+  nextStatus: OnlineOrderStatus,
+  reason: string,
+  now: number,
+  currentSales: SaleRecord[],
+  currentInventory: InventoryDataBundle,
+): {
+  updatedOrder: OnlineOrderRecord;
+  nextSales: SaleRecord[];
+  nextInventory: InventoryDataBundle;
+} {
+  const step = applyOrderStatusStep(order, nextStatus, reason, now, currentSales);
+  if (
+    st.businessSegment !== 'adega' ||
+    nextStatus !== 'completed' ||
+    order.saleId
+  ) {
+    return { ...step, nextInventory: currentInventory };
+  }
+
+  const deterministicSaleId = `demo_sale_online_${order.id}`;
+  const plan = calculateAdegaCartPlan({
+    lines: order.items.map((it, idx) => ({
+      lineKey: `online_${idx}`,
+      kind: it.itemKind,
+      refId: it.refId,
+      quantity: it.quantity,
+      conversionSource: it.conversionSource ?? 'base',
+      packagingConversionId: it.packagingConversionId ?? null,
+    })),
+    products: st.products,
+    combos: st.combos,
+    balances: currentInventory.balances,
+    packagingConversions: currentInventory.packagingConversions,
+    discountAmount: 0,
+  });
+
+  if (!plan.valid) {
+    throw new Error(
+      plan.blockingErrors[0] ||
+        'Estoque insuficiente para concluir este pedido online da adega.',
+    );
+  }
+
+  const nextInventory = deductInventoryForAdegaLines({
+    inventory: currentInventory,
+    products: st.products,
+    snapshotItems: plan.snapshotItems,
+    saleId: deterministicSaleId,
+    originType: 'online_order',
+    baseKey: `adega_online:${order.id}`,
+    now,
+    actorEmail: 'demo@mgw.com',
+  });
+
+  const nextSales = step.nextSales.map((s) =>
+    s.id === deterministicSaleId
+      ? {
+          ...s,
+          subtotalAmount: order.subtotalAmount,
+          discountAmount: 0,
+          status: 'completed' as const,
+          stockDeducted: true,
+          stockReturned: false,
+          items: plan.snapshotItems,
+        }
+      : s,
+  );
+
+  return {
+    updatedOrder: step.updatedOrder,
+    nextSales,
+    nextInventory,
+  };
+}
 
 

@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Search,
   Share2,
+  ShieldAlert,
   ShoppingBag,
   ShoppingCart,
   Store,
@@ -52,6 +53,8 @@ import type {
   PublicDigitalMenuPayload,
 } from '../types/finance';
 import { formatCurrencyBRL } from '../utils/finance';
+import { createAdegaSaleIdempotencyKey } from '../utils/adegaSales';
+import { formatStockQty, roundQty } from '../utils/inventory';
 import {
   formatDeliveryFeeRuleLabel,
   getPublicServedNeighborhoodOptions,
@@ -71,19 +74,28 @@ import {
   upsertTrackedOrder,
 } from '../utils/orderTrackingRecovery';
 import {
+  buildAgeConfirmedStorageKey,
+  buildCartLineKey,
   buildCartStorageKey,
+  buildPublicProductSaleOptions,
   type ComboPromoBadge,
   computeCashChangeAmount,
+  computeComboSavings,
   computeMenuCategoryCounts,
   CUSTOMER_PROFILE_STORAGE_KEY,
   formatCategorySectionTitle,
   formatCategoryTabLabel,
   formatComboComposition,
+  formatProductVolumeBadge,
+  getAdegaProductStockPresentation,
   getStoreMonogram,
   groupProductsByCategory,
   isBeverageCategory,
+  matchesAdegaComboSearch,
+  matchesAdegaProductSearch,
   parseStoredCart,
   parseStoredCustomerProfile,
+  type PublicProductSaleOption,
   resolveComboPromoBadges,
   serializeStoredCart,
   serializeStoredCustomerProfile,
@@ -245,6 +257,15 @@ export function PublicMenuView({
   const [modalQty, setModalQty] = useState(1);
   const [modalNote, setModalNote] = useState('');
   const [modalAddonSelections, setModalAddonSelections] = useState<Record<string, string[]>>({});
+  const [modalSaleOptionKey, setModalSaleOptionKey] = useState<string>('base');
+  const [selectedSaleOptionByProductId, setSelectedSaleOptionByProductId] = useState<
+    Record<string, string>
+  >({});
+  const [ageConfirmed, setAgeConfirmed] = useState(false);
+  const [showAgeModal, setShowAgeModal] = useState(false);
+  const [ageCheckChecked, setAgeCheckChecked] = useState(false);
+  const [pendingAgeAction, setPendingAgeAction] = useState<(() => void) | null>(null);
+  const checkoutIdempotencyRef = useRef<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   function markImageBroken(url?: string) {
@@ -276,16 +297,31 @@ export function PublicMenuView({
           setFulfillmentType('delivery');
         }
 
-        const validProductIds = new Set(res.products.map((p) => p.id));
+        const productById = new Map(res.products.map((p) => [p.id, p]));
         const validComboIds = new Set(res.combos.map((c) => c.id));
         const cartKey = buildCartStorageKey(res.store.slug);
         try {
           const savedCart = parseStoredCart(window.localStorage.getItem(cartKey));
-          const reconciledCart = savedCart.filter((entry) =>
-            entry.kind === 'combo'
-              ? validComboIds.has(entry.id)
-              : validProductIds.has(entry.id),
-          );
+          const reconciledCart = savedCart.filter((entry) => {
+            if (entry.kind === 'combo') {
+              return validComboIds.has(entry.id);
+            }
+            const prod = productById.get(entry.id);
+            if (!prod) return false;
+            if (
+              entry.conversionSource === 'custom' ||
+              entry.conversionSource === 'product_package' ||
+              entry.packagingConversionId
+            ) {
+              const opts = buildPublicProductSaleOptions(prod);
+              return opts.some((opt) =>
+                entry.packagingConversionId
+                  ? opt.packagingConversionId === entry.packagingConversionId
+                  : opt.conversionSource === entry.conversionSource,
+              );
+            }
+            return true;
+          });
           if (reconciledCart.length > 0) {
             setCart(reconciledCart);
           }
@@ -329,6 +365,26 @@ export function PublicMenuView({
     [store],
   );
   const storeSegment = storeSegmentConfig.id;
+  const isAdega = storeSegment === 'adega';
+
+  useEffect(() => {
+    if (!store || !isAdega || typeof window === 'undefined') {
+      setAgeConfirmed(false);
+      return;
+    }
+    try {
+      const storedAge =
+        window.sessionStorage.getItem(buildAgeConfirmedStorageKey(store.slug)) ===
+        'true';
+      setAgeConfirmed(storedAge);
+    } catch {
+      setAgeConfirmed(false);
+    }
+  }, [store, isAdega]);
+
+  useEffect(() => {
+    checkoutIdempotencyRef.current = null;
+  }, [cart]);
 
   useEffect(() => {
     if (!store || initialPayload !== undefined || typeof document === 'undefined') {
@@ -361,16 +417,22 @@ export function PublicMenuView({
   }, [store]);
 
   useEffect(() => {
-    if (!inspectItem && !mobileCartOpen) return;
+    if (!inspectItem && !mobileCartOpen && !showAgeModal) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (inspectItem) setInspectItem(null);
-        else if (mobileCartOpen) setMobileCartOpen(false);
+        if (showAgeModal) {
+          setShowAgeModal(false);
+          setPendingAgeAction(null);
+        } else if (inspectItem) {
+          setInspectItem(null);
+        } else if (mobileCartOpen) {
+          setMobileCartOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectItem, mobileCartOpen]);
+  }, [inspectItem, mobileCartOpen, showAgeModal]);
 
   useEffect(() => {
     if (!store || restoredCartSlugRef.current !== store.slug) return;
@@ -409,6 +471,9 @@ export function PublicMenuView({
         minimumOrderAmount: 0,
         belowMinimum: false,
         missingForMinimum: 0,
+        productDemandById: {},
+        stockErrors: [],
+        hasStockIssues: false,
       };
     }
     return computeCartSummary(cart, products, combos, store, fulfillmentType);
@@ -465,30 +530,207 @@ export function PublicMenuView({
     [products, combos.length],
   );
 
-  function getItemQuantity(kind: 'product' | 'combo', id: string): number {
-    return cart.find((item) => item.kind === kind && item.id === id)?.quantity ?? 0;
+  function getSelectedProductOption(product: PublicCatalogProduct): PublicProductSaleOption {
+    const options = buildPublicProductSaleOptions(product);
+    const selectedKey = selectedSaleOptionByProductId[product.id];
+    if (selectedKey) {
+      const matched = options.find((opt) => opt.key === selectedKey);
+      if (matched) return matched;
+    }
+    return options[0];
+  }
+
+  function runWithAgeGate(action: () => void) {
+    if (!isAdega || ageConfirmed) {
+      action();
+      return;
+    }
+    setPendingAgeAction(() => action);
+    setAgeCheckChecked(false);
+    setShowAgeModal(true);
+  }
+
+  function handleConfirmAgeMajority() {
+    if (!store) return;
+    try {
+      window.sessionStorage.setItem(buildAgeConfirmedStorageKey(store.slug), 'true');
+    } catch {
+      // Continua na sessão atual mesmo com storage restrito
+    }
+    setAgeConfirmed(true);
+    setShowAgeModal(false);
+    setCheckoutError(null);
+    const pending = pendingAgeAction;
+    setPendingAgeAction(null);
+    if (pending) {
+      pending();
+    }
+  }
+
+  function checkProductAdditionStock(
+    product: PublicCatalogProduct,
+    option: PublicProductSaleOption,
+    qtyToAdd = 1,
+  ): { allowed: boolean; message?: string } {
+    if (!isAdega || typeof product.availableQty !== 'number' || product.allowNegativeStock) {
+      return { allowed: true };
+    }
+    const pendingDemand = cartSummary.productDemandById[product.id] ?? 0;
+    const requestedIncrement = roundQty(qtyToAdd * option.factorToBase);
+    const available = roundQty(product.availableQty);
+    if (roundQty(pendingDemand + requestedIncrement) > available) {
+      const remaining = Math.max(0, roundQty(available - pendingDemand));
+      return {
+        allowed: false,
+        message: `Estoque insuficiente para ${product.name}. Disponível restante: ${formatStockQty(remaining, product.saleUnit || 'unidade')}.`,
+      };
+    }
+    return { allowed: true };
+  }
+
+  function checkComboAdditionStock(
+    combo: PublicCatalogCombo,
+    qtyToAdd = 1,
+  ): { allowed: boolean; message?: string } {
+    if (!isAdega) return { allowed: true };
+    if (combo.isAvailable === false) {
+      return { allowed: false, message: 'Combo indisponível no estoque no momento.' };
+    }
+    const currentComboQty = getItemQuantity('combo', combo.id);
+    if (
+      typeof combo.maxAvailableQty === 'number' &&
+      currentComboQty + qtyToAdd > combo.maxAvailableQty
+    ) {
+      return {
+        allowed: false,
+        message: `Estoque insuficiente para adicionar mais unidades do combo "${combo.name}".`,
+      };
+    }
+    const productById = new Map(products.map((p) => [p.id, p]));
+    if (combo.components && combo.components.length > 0) {
+      for (const comp of combo.components) {
+        const prod = productById.get(comp.productId);
+        if (!prod || typeof prod.availableQty !== 'number' || prod.allowNegativeStock) {
+          continue;
+        }
+        const perUnitBase =
+          typeof comp.baseQuantity === 'number' && comp.baseQuantity > 0
+            ? comp.baseQuantity
+            : comp.quantity * (comp.conversionFactor || 1);
+        const pendingDemand = cartSummary.productDemandById[prod.id] ?? 0;
+        if (roundQty(pendingDemand + perUnitBase * qtyToAdd) > roundQty(prod.availableQty)) {
+          return {
+            allowed: false,
+            message: `Estoque insuficiente para "${comp.productName}" no combo "${combo.name}".`,
+          };
+        }
+      }
+    }
+    return { allowed: true };
+  }
+
+  function getItemQuantity(
+    kind: 'product' | 'combo',
+    id: string,
+    conversionSource: 'base' | 'product_package' | 'custom' = 'base',
+    packagingConversionId: string | null = null,
+  ): number {
+    const targetKey = buildCartLineKey({
+      kind,
+      id,
+      conversionSource,
+      packagingConversionId,
+    });
+    return cart.find((item) => buildCartLineKey(item) === targetKey)?.quantity ?? 0;
   }
 
   function updateItemQuantity(
     kind: 'product' | 'combo',
     id: string,
     delta: number,
+    presentation?: {
+      conversionSource?: 'base' | 'product_package' | 'custom';
+      packagingConversionId?: string | null;
+      unitLabel?: string;
+    },
   ) {
-    setCheckoutError(null);
-    setCart((prev) => {
-      const idx = prev.findIndex((i) => i.kind === kind && i.id === id);
-      if (idx === -1) {
-        if (delta <= 0) return prev;
-        return [...prev, { kind, id, quantity: delta, note: '' }];
-      }
-      const nextQty = prev[idx].quantity + delta;
-      if (nextQty <= 0) {
-        return prev.filter((_, i) => i !== idx);
-      }
-      return prev.map((entry, i) =>
-        i === idx ? { ...entry, quantity: Math.min(99, nextQty) } : entry,
-      );
+    const convSource = kind === 'product' ? (presentation?.conversionSource ?? 'base') : 'base';
+    const pkgId = kind === 'product' ? (presentation?.packagingConversionId ?? null) : null;
+    const targetKey = buildCartLineKey({
+      kind,
+      id,
+      conversionSource: convSource,
+      packagingConversionId: pkgId,
     });
+
+    if (delta > 0 && isAdega) {
+      if (kind === 'product') {
+        const prod = products.find((p) => p.id === id);
+        if (prod) {
+          const opts = buildPublicProductSaleOptions(prod);
+          const opt =
+            opts.find((o) =>
+              pkgId
+                ? o.packagingConversionId === pkgId
+                : o.conversionSource === convSource,
+            ) ?? opts[0];
+          const stockCheck = checkProductAdditionStock(prod, opt, delta);
+          if (!stockCheck.allowed) {
+            setCheckoutError(stockCheck.message ?? 'Estoque insuficiente.');
+            return;
+          }
+        }
+      } else {
+        const combo = combos.find((c) => c.id === id);
+        if (combo) {
+          const stockCheck = checkComboAdditionStock(combo, delta);
+          if (!stockCheck.allowed) {
+            setCheckoutError(stockCheck.message ?? 'Estoque insuficiente.');
+            return;
+          }
+        }
+      }
+    }
+
+    const applyUpdate = () => {
+      setCheckoutError(null);
+      setCart((prev) => {
+        const idx = prev.findIndex((i) => buildCartLineKey(i) === targetKey);
+        if (idx === -1) {
+          if (delta <= 0) return prev;
+          return [
+            ...prev,
+            {
+              kind,
+              id,
+              quantity: delta,
+              note: '',
+              ...(kind === 'product' && convSource !== 'base'
+                ? {
+                    conversionSource: convSource,
+                    packagingConversionId: pkgId,
+                    unitLabel: presentation?.unitLabel,
+                  }
+                : {}),
+            },
+          ];
+        }
+        const nextQty = prev[idx].quantity + delta;
+        if (nextQty <= 0) {
+          return prev.filter((_, i) => i !== idx);
+        }
+        return prev.map((entry, i) =>
+          i === idx ? { ...entry, quantity: Math.min(99, nextQty) } : entry,
+        );
+      });
+    };
+
+    if (delta > 0 && isAdega && !ageConfirmed) {
+      runWithAgeGate(applyUpdate);
+      return;
+    }
+
+    applyUpdate();
   }
 
   function addItemFromDetailModal(
@@ -497,51 +739,143 @@ export function PublicMenuView({
     quantityToAdd: number,
     note: string,
     selectedAddons: Array<{ groupId: string; optionIds: string[] }> = [],
+    presentation?: {
+      conversionSource?: 'base' | 'product_package' | 'custom';
+      packagingConversionId?: string | null;
+      unitLabel?: string;
+    },
   ) {
-    setCheckoutError(null);
-    const cleanNote = note.trim().slice(0, 200);
-    setCart((prev) => {
-      const idx = prev.findIndex((i) => i.kind === kind && i.id === id);
-      if (idx === -1) {
-        return [
-          ...prev,
-          { kind, id, quantity: Math.min(99, Math.max(1, quantityToAdd)), note: cleanNote, selectedAddons },
-        ];
-      }
-      const nextQty = Math.min(99, prev[idx].quantity + quantityToAdd);
-      return prev.map((entry, i) =>
-        i === idx
-          ? { ...entry, quantity: nextQty, note: cleanNote || entry.note, selectedAddons }
-          : entry,
-      );
+    const convSource = kind === 'product' ? (presentation?.conversionSource ?? 'base') : 'base';
+    const pkgId = kind === 'product' ? (presentation?.packagingConversionId ?? null) : null;
+    const targetKey = buildCartLineKey({
+      kind,
+      id,
+      conversionSource: convSource,
+      packagingConversionId: pkgId,
     });
-    setInspectItem(null);
+
+    if (isAdega) {
+      if (kind === 'product') {
+        const prod = products.find((p) => p.id === id);
+        if (prod) {
+          const opts = buildPublicProductSaleOptions(prod);
+          const opt =
+            opts.find((o) =>
+              pkgId
+                ? o.packagingConversionId === pkgId
+                : o.conversionSource === convSource,
+            ) ?? opts[0];
+          const stockCheck = checkProductAdditionStock(prod, opt, quantityToAdd);
+          if (!stockCheck.allowed) {
+            setCheckoutError(stockCheck.message ?? 'Estoque insuficiente.');
+            return;
+          }
+        }
+      } else {
+        const combo = combos.find((c) => c.id === id);
+        if (combo) {
+          const stockCheck = checkComboAdditionStock(combo, quantityToAdd);
+          if (!stockCheck.allowed) {
+            setCheckoutError(stockCheck.message ?? 'Estoque insuficiente.');
+            return;
+          }
+        }
+      }
+    }
+
+    const applyAdd = () => {
+      setCheckoutError(null);
+      const cleanNote = note.trim().slice(0, 200);
+      setCart((prev) => {
+        const idx = prev.findIndex((i) => buildCartLineKey(i) === targetKey);
+        if (idx === -1) {
+          return [
+            ...prev,
+            {
+              kind,
+              id,
+              quantity: Math.min(99, Math.max(1, quantityToAdd)),
+              note: cleanNote,
+              selectedAddons,
+              ...(kind === 'product' && convSource !== 'base'
+                ? {
+                    conversionSource: convSource,
+                    packagingConversionId: pkgId,
+                    unitLabel: presentation?.unitLabel,
+                  }
+                : {}),
+            },
+          ];
+        }
+        const nextQty = Math.min(99, prev[idx].quantity + quantityToAdd);
+        return prev.map((entry, i) =>
+          i === idx
+            ? { ...entry, quantity: nextQty, note: cleanNote || entry.note, selectedAddons }
+            : entry,
+        );
+      });
+      setInspectItem(null);
+    };
+
+    if (isAdega && !ageConfirmed) {
+      runWithAgeGate(applyAdd);
+      return;
+    }
+
+    applyAdd();
   }
 
   function updateItemNote(
     kind: 'product' | 'combo',
     id: string,
     note: string,
+    conversionSource: 'base' | 'product_package' | 'custom' = 'base',
+    packagingConversionId: string | null = null,
   ) {
+    const targetKey = buildCartLineKey({
+      kind,
+      id,
+      conversionSource,
+      packagingConversionId,
+    });
     setCart((prev) =>
       prev.map((entry) =>
-        entry.kind === kind && entry.id === id
+        buildCartLineKey(entry) === targetKey
           ? { ...entry, note: note.slice(0, 200) }
           : entry,
       ),
     );
   }
 
-  function removeItem(kind: 'product' | 'combo', id: string) {
-    setCart((prev) => prev.filter((i) => !(i.kind === kind && i.id === id)));
+  function removeItem(
+    kind: 'product' | 'combo',
+    id: string,
+    conversionSource: 'base' | 'product_package' | 'custom' = 'base',
+    packagingConversionId: string | null = null,
+  ) {
+    const targetKey = buildCartLineKey({
+      kind,
+      id,
+      conversionSource,
+      packagingConversionId,
+    });
+    setCart((prev) => prev.filter((i) => buildCartLineKey(i) !== targetKey));
   }
 
   function openItemInspector(item: InspectItemState) {
     if (!item) return;
     const id = item.kind === 'combo' ? item.combo.id : item.product.id;
-    const existing = cart.find((c) => c.kind === item.kind && c.id === id);
+    let initialOptionKey = 'base';
+    if (item.kind === 'product') {
+      initialOptionKey = getSelectedProductOption(item.product).key;
+    }
+    const existing =
+      item.kind === 'product'
+        ? cart.find((c) => c.kind === 'product' && c.id === id)
+        : cart.find((c) => c.kind === 'combo' && c.id === id);
     setCheckoutError(null);
     setModalQty(1);
+    setModalSaleOptionKey(initialOptionKey);
     setModalNote(existing?.note ?? '');
     setModalAddonSelections(Object.fromEntries((existing?.selectedAddons || []).map((s) => [s.groupId, s.optionIds])));
     setInspectItem(item);
@@ -576,13 +910,16 @@ export function PublicMenuView({
   const filteredCombos = useMemo<PublicCatalogCombo[]>(() => {
     if (categoryFilter !== 'all' && categoryFilter !== 'combos') return [];
     if (!normalizedQuery) return combos;
+    if (isAdega) {
+      return combos.filter((c) => matchesAdegaComboSearch(c, normalizedQuery));
+    }
     return combos.filter((c) => {
       const itemsText = c.items.map((i) => i.productName).join(' ');
       return `${c.name} ${c.description} ${itemsText}`
         .toLowerCase()
         .includes(normalizedQuery);
     });
-  }, [combos, categoryFilter, normalizedQuery]);
+  }, [combos, categoryFilter, normalizedQuery, isAdega]);
 
   const filteredProducts = useMemo<PublicCatalogProduct[]>(() => {
     if (categoryFilter === 'combos') return [];
@@ -591,9 +928,12 @@ export function PublicMenuView({
         return false;
       }
       if (!normalizedQuery) return true;
+      if (isAdega) {
+        return matchesAdegaProductSearch(p, normalizedQuery);
+      }
       return `${p.name} ${p.category}`.toLowerCase().includes(normalizedQuery);
     });
-  }, [products, categoryFilter, normalizedQuery]);
+  }, [products, categoryFilter, normalizedQuery, isAdega]);
 
   function parsedChangeForValue(): number | null {
     if (paymentMethod !== 'Dinheiro') return null;
@@ -690,13 +1030,18 @@ export function PublicMenuView({
         paymentMethod,
         changeFor: parsedChangeForValue(),
         customerNote,
+        ageConfirmed: isAdega ? ageConfirmed : true,
       },
       cartSummary,
       store,
       coverageResolution,
+      { businessSegment: storeSegment },
     );
 
     if (!validation.valid) {
+      if (isAdega && !ageConfirmed) {
+        setShowAgeModal(true);
+      }
       setCheckoutError(validation.error ?? 'Verifique os dados do pedido.');
       return;
     }
@@ -708,6 +1053,10 @@ export function PublicMenuView({
 
   async function handleConfirmOrder() {
     if (!store || submitting) return;
+
+    if (!checkoutIdempotencyRef.current) {
+      checkoutIdempotencyRef.current = createAdegaSaleIdempotencyKey('ord');
+    }
 
     const payloadToSend = {
       slug: store.slug,
@@ -733,12 +1082,20 @@ export function PublicMenuView({
       paymentMethod,
       changeFor: parsedChangeForValue(),
       customerNote: customerNote.trim(),
+      idempotencyKey: checkoutIdempotencyRef.current,
+      ageConfirmed: isAdega ? ageConfirmed : undefined,
       items: cart.map((item) => ({
         kind: item.kind,
         id: item.id,
         quantity: item.quantity,
         note: item.note || '',
         selectedAddons: item.kind === 'product' ? (item.selectedAddons || []) : [],
+        ...(item.kind === 'product'
+          ? {
+              conversionSource: item.conversionSource ?? 'base',
+              packagingConversionId: item.packagingConversionId ?? null,
+            }
+          : {}),
       })),
     };
 
@@ -747,8 +1104,12 @@ export function PublicMenuView({
       cartSummary,
       store,
       coverageResolution,
+      { businessSegment: storeSegment },
     );
     if (!validation.valid) {
+      if (isAdega && !ageConfirmed) {
+        setShowAgeModal(true);
+      }
       setCheckoutError(validation.error ?? 'Revise os dados do pedido.');
       return;
     }
@@ -758,26 +1119,35 @@ export function PublicMenuView({
     setSubmitting(true);
     try {
       const response = await createPublicOnlineOrder(payloadToSend);
-      const nowMs = Date.now();
-      const updatedOrders = upsertTrackedOrder(store.slug, {
-        trackingToken: response.trackingToken,
-        storeSlug: store.slug,
-        orderNumber: response.orderNumber,
-        orderCode: response.orderCode,
-        status: response.status,
-        fulfillmentType,
-        totalAmount: response.totalAmount,
-        createdAtMs: nowMs,
-        updatedAtMs: nowMs,
-      });
-      setActiveTrackedOrders(updatedOrders);
+      checkoutIdempotencyRef.current = null;
       try {
         window.localStorage.removeItem(buildCartStorageKey(store.slug));
       } catch {
         // Ignora erro de storage
       }
       setCart([]);
-      onOrderCreated(response.trackingToken);
+
+      if (response.trackingToken) {
+        const nowMs = Date.now();
+        const updatedOrders = upsertTrackedOrder(store.slug, {
+          trackingToken: response.trackingToken,
+          storeSlug: store.slug,
+          orderNumber: response.orderNumber,
+          orderCode: response.orderCode,
+          status: response.status,
+          fulfillmentType,
+          totalAmount: response.totalAmount,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        });
+        setActiveTrackedOrders(updatedOrders);
+        onOrderCreated(response.trackingToken);
+      } else if (response.duplicate) {
+        setCheckoutStep('cart');
+        setCheckoutError(
+          `Este pedido (${response.orderCode || formatOrderNumber(response.orderNumber)}) já foi recebido anteriormente.`,
+        );
+      }
     } catch (err) {
       setCheckoutError(
         err instanceof Error
@@ -876,25 +1246,81 @@ export function PublicMenuView({
         )
       : 100;
 
+  const activeStoreCategories = useMemo(
+    () =>
+      (payload?.categories ?? [])
+        .filter((cat) => cat.active !== false)
+        .slice()
+        .sort(
+          (a, b) =>
+            a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'),
+        ),
+    [payload?.categories],
+  );
+
+  const adegaCategoryOrder = useMemo<string[] | undefined>(() => {
+    if (!isAdega || activeStoreCategories.length === 0) return undefined;
+    return activeStoreCategories.map((c) => c.name);
+  }, [isAdega, activeStoreCategories]);
+
   const categoryTabs: Array<{
     id: MenuCategoryFilter;
     label: string;
     count: number;
     glyph: ProductCategory | 'combo' | 'all';
-  }> = [
-    { id: 'all', label: 'Todos', count: categoryCounts.all, glyph: 'all' },
-    { id: 'combos', label: 'Combos', count: categoryCounts.combos, glyph: 'combo' },
-    ...Array.from(new Set(products.map((p) => p.category)))
-      .sort((a, b) => a.localeCompare(b, 'pt-BR'))
-      .map((category) => ({
-        id: category,
-        label: formatCategoryTabLabel(category),
-        count: products.filter((p) => p.category === category).length,
-        glyph: category,
-      })),
-  ];
+  }> = (() => {
+    if (isAdega) {
+      const productCatsPresent = Array.from(
+        new Set(products.map((p) => (p.category || '').trim() || 'Outro')),
+      );
+      const orderedCats: string[] = [];
+      const seenLower = new Set<string>();
+      for (const cat of activeStoreCategories) {
+        const matched = productCatsPresent.find(
+          (pc) => pc.toLowerCase() === cat.name.trim().toLowerCase(),
+        );
+        if (matched && !seenLower.has(matched.toLowerCase())) {
+          orderedCats.push(matched);
+          seenLower.add(matched.toLowerCase());
+        }
+      }
+      for (const pc of productCatsPresent.sort((a, b) => a.localeCompare(b, 'pt-BR'))) {
+        if (!seenLower.has(pc.toLowerCase())) {
+          orderedCats.push(pc);
+          seenLower.add(pc.toLowerCase());
+        }
+      }
 
-  const groupedProductSections = groupProductsByCategory(filteredProducts);
+      return [
+        { id: 'all', label: 'Todos', count: categoryCounts.all, glyph: 'all' },
+        { id: 'combos', label: 'Combos', count: categoryCounts.combos, glyph: 'combo' },
+        ...orderedCats.map((category) => ({
+          id: category,
+          label: category,
+          count: products.filter((p) => p.category === category).length,
+          glyph: category,
+        })),
+      ];
+    }
+
+    return [
+      { id: 'all', label: 'Todos', count: categoryCounts.all, glyph: 'all' },
+      { id: 'combos', label: 'Combos', count: categoryCounts.combos, glyph: 'combo' },
+      ...Array.from(new Set(products.map((p) => p.category)))
+        .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+        .map((category) => ({
+          id: category,
+          label: formatCategoryTabLabel(category),
+          count: products.filter((p) => p.category === category).length,
+          glyph: category,
+        })),
+    ];
+  })();
+
+  const groupedProductSections = groupProductsByCategory(
+    filteredProducts,
+    adegaCategoryOrder,
+  );
   const comboPromoBadges = resolveComboPromoBadges(combos, products);
   const infoStripCount = [
     Boolean(store.openingHours),
@@ -939,13 +1365,26 @@ export function PublicMenuView({
 
       {isClosed && (
         <div className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5]">
-          A lanchonete está fechada no momento. Você pode consultar o cardápio, mas o envio de pedidos está temporariamente indisponível.
+          {isAdega
+            ? 'O estabelecimento está fechado no momento. Você pode consultar o catálogo, mas o envio de pedidos está temporariamente indisponível.'
+            : 'A lanchonete está fechada no momento. Você pode consultar o cardápio, mas o envio de pedidos está temporariamente indisponível.'}
         </div>
       )}
 
       {cartSummary.missingItems.length > 0 && (
         <div className="p-3 rounded-xl bg-[#F5B731]/10 border border-[#F5B731]/30 text-xs text-[#FCD34D]">
           Alguns itens selecionados ficaram indisponíveis e foram removidos do cálculo.
+        </div>
+      )}
+
+      {isAdega && cartSummary.stockErrors.length > 0 && (
+        <div
+          role="alert"
+          className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5] space-y-1"
+        >
+          {cartSummary.stockErrors.map((errMsg, idx) => (
+            <p key={idx}>{errMsg}</p>
+          ))}
         </div>
       )}
 
@@ -967,7 +1406,9 @@ export function PublicMenuView({
             Sua sacola está vazia
           </p>
           <p className="text-xs text-[#9CA3AF] max-w-[240px] mx-auto">
-            Escolha combos ou lanches do cardápio para montar seu pedido em segundos.
+            {isAdega
+              ? 'Escolha bebidas, gelo ou combos da adega para montar seu pedido em segundos.'
+              : 'Escolha combos ou lanches do cardápio para montar seu pedido em segundos.'}
           </p>
         </div>
       ) : checkoutStep === 'cart' ? (
@@ -975,14 +1416,28 @@ export function PublicMenuView({
           <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
             {cartSummary.lines.map((line) => (
               <div
-                key={`${line.kind}-${line.id}`}
-                className="p-3 rounded-xl bg-[#0B0D11] border border-[#232834] space-y-2"
+                key={line.lineKey}
+                className={`p-3 rounded-xl bg-[#0B0D11] border space-y-2 ${
+                  line.stockExceedsAvailable
+                    ? 'border-[#EF4444]/60'
+                    : 'border-[#232834]'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs font-bold text-[#F3F4F6] truncate">
                       {line.name}
                     </p>
+                    {line.kind === 'product' &&
+                      (line.conversionFactor > 1 ||
+                        (isAdega && line.unitLabel && line.unitLabel !== 'unidade')) && (
+                        <p className="text-[10px] font-semibold text-[#F5B900] mt-0.5">
+                          {line.unitLabel}
+                          {line.conversionFactor > 1
+                            ? ` · Consome ${formatStockQty(line.baseQuantity, 'un')} do estoque`
+                            : ''}
+                        </p>
+                      )}
                     {line.selectedAddons.map((group) => (
                       <p key={group.groupId} className="text-[11px] text-[#D1D5DB] mt-1">
                         <span className="text-[#F5B731]">{group.groupName}:</span>{' '}
@@ -1000,7 +1455,13 @@ export function PublicMenuView({
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      onClick={() => updateItemQuantity(line.kind, line.id, -1)}
+                      onClick={() =>
+                        updateItemQuantity(line.kind, line.id, -1, {
+                          conversionSource: line.conversionSource,
+                          packagingConversionId: line.packagingConversionId,
+                          unitLabel: line.unitLabel,
+                        })
+                      }
                       aria-label={`Remover 1 ${line.name}`}
                       className="w-8 h-8 rounded-lg bg-[#181C24] border border-[#232834] flex items-center justify-center text-[#F3F4F6] hover:border-[#F5B731]/50 cursor-pointer transition-colors"
                     >
@@ -1011,7 +1472,13 @@ export function PublicMenuView({
                     </span>
                     <button
                       type="button"
-                      onClick={() => updateItemQuantity(line.kind, line.id, 1)}
+                      onClick={() =>
+                        updateItemQuantity(line.kind, line.id, 1, {
+                          conversionSource: line.conversionSource,
+                          packagingConversionId: line.packagingConversionId,
+                          unitLabel: line.unitLabel,
+                        })
+                      }
                       aria-label={`Adicionar 1 ${line.name}`}
                       className="w-8 h-8 rounded-lg bg-[#181C24] border border-[#232834] flex items-center justify-center text-[#F3F4F6] hover:border-[#F5B731]/50 cursor-pointer transition-colors"
                     >
@@ -1019,7 +1486,14 @@ export function PublicMenuView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => removeItem(line.kind, line.id)}
+                      onClick={() =>
+                        removeItem(
+                          line.kind,
+                          line.id,
+                          line.conversionSource,
+                          line.packagingConversionId,
+                        )
+                      }
                       aria-label={`Excluir ${line.name} do carrinho`}
                       className="w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#F87171] flex items-center justify-center cursor-pointer transition-colors"
                     >
@@ -1033,9 +1507,19 @@ export function PublicMenuView({
                   maxLength={200}
                   value={line.note}
                   onChange={(e) =>
-                    updateItemNote(line.kind, line.id, e.target.value)
+                    updateItemNote(
+                      line.kind,
+                      line.id,
+                      e.target.value,
+                      line.conversionSource,
+                      line.packagingConversionId,
+                    )
                   }
-                  placeholder="Observação do item (ex: sem cebola, bem passado)"
+                  placeholder={
+                    isAdega
+                      ? 'Observação do item (ex: bem gelada, entregar na portaria)'
+                      : 'Observação do item (ex: sem cebola, bem passado)'
+                  }
                   aria-label={`Observação para ${line.name}`}
                   className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#12151C] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-xs text-[#F3F4F6] placeholder:text-[#6B7280]"
                 />
@@ -1214,16 +1698,25 @@ export function PublicMenuView({
 
           <button
             type="button"
-            disabled={isClosed || cartSummary.belowMinimum}
+            disabled={isClosed || cartSummary.belowMinimum || (isAdega && cartSummary.hasStockIssues)}
             onClick={() => {
-              setCheckoutError(null);
-              setCheckoutStep('details');
+              const proceed = () => {
+                setCheckoutError(null);
+                setCheckoutStep('details');
+              };
+              if (isAdega && !ageConfirmed) {
+                runWithAgeGate(proceed);
+                return;
+              }
+              proceed();
             }}
             className="w-full min-h-[46px] px-4 rounded-xl bg-[#F5B731] hover:bg-[#FCD34D] text-[#0B0D11] text-sm font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isClosed
               ? 'Loja fechada no momento'
-              : 'Continuar para entrega e pagamento'}
+              : isAdega && cartSummary.hasStockIssues
+                ? 'Ajuste o estoque dos itens para continuar'
+                : 'Continuar para entrega e pagamento'}
           </button>
         </>
       ) : checkoutStep === 'details' ? (
@@ -1527,7 +2020,11 @@ export function PublicMenuView({
               maxLength={240}
               value={customerNote}
               onChange={(e) => setCustomerNote(e.target.value)}
-              placeholder="Algum recado extra para a cozinha ou entrega?"
+              placeholder={
+                isAdega
+                  ? 'Algum recado extra para a separação ou entrega?'
+                  : 'Algum recado extra para a cozinha ou entrega?'
+              }
               className="w-full px-3 py-2 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
             />
           </div>
@@ -1607,11 +2104,16 @@ export function PublicMenuView({
               <p className="text-[#9CA3AF] font-medium">Itens</p>
               {cartSummary.lines.map((line) => (
                 <div
-                  key={`${line.kind}-${line.id}`}
+                  key={line.lineKey}
                   className="flex justify-between gap-2 text-[#F3F4F6]"
                 >
                   <span className="truncate">
                     {line.quantity}x {line.name}
+                    {line.kind === 'product' &&
+                    (line.conversionFactor > 1 ||
+                      (isAdega && line.unitLabel && line.unitLabel !== 'unidade'))
+                      ? ` (${line.unitLabel})`
+                      : ''}
                     {line.note ? ` (${line.note})` : ''}
                   </span>
                   <span className="font-mono tabular-nums shrink-0">
@@ -1925,6 +2427,48 @@ export function PublicMenuView({
             </section>
           )}
 
+          {/* Aviso Legal +18 para Adega */}
+          {isAdega && (
+            <div
+              data-testid="adega-age-notice"
+              className="rounded-2xl bg-[#14171F] border border-[#F5B900]/40 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span className="w-8 h-8 rounded-xl bg-[#F5B900]/15 border border-[#F5B900]/40 flex items-center justify-center shrink-0 mt-0.5">
+                  <ShieldAlert className="w-4 h-4 text-[#F5B900]" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-extrabold text-[#F5B900] uppercase tracking-wide">
+                    Venda proibida a menores de 18 anos
+                  </p>
+                  <p className="text-[11px] text-[#D1D5DB] leading-snug">
+                    {ageConfirmed
+                      ? 'Maioridade confirmada nesta sessão. A entrega ou retirada exige documento com foto do recebedor.'
+                      : 'Para adicionar itens e enviar pedidos nesta adega, confirme ter 18 anos ou mais. Conferência com documento na entrega/retirada.'}
+                  </p>
+                </div>
+              </div>
+              {ageConfirmed ? (
+                <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 px-3 py-1.5 text-[11px] font-bold text-[#4ADE80] shrink-0">
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  +18 confirmado
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingAgeAction(null);
+                    setAgeCheckChecked(false);
+                    setShowAgeModal(true);
+                  }}
+                  className="min-h-[36px] px-3.5 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs font-extrabold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+                >
+                  Confirmar +18
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Search Bar & Dynamic Category Filters */}
           <div className="space-y-3">
             <div className="relative">
@@ -1935,7 +2479,11 @@ export function PublicMenuView({
               <input
                 type="search"
                 aria-label="Buscar no cardápio"
-                placeholder="Buscar combos, lanches ou bebidas..."
+                placeholder={
+                  isAdega
+                    ? 'Buscar bebidas, marcas, códigos ou combos...'
+                    : 'Buscar combos, lanches ou bebidas...'
+                }
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full min-h-[48px] pl-11 pr-10 rounded-2xl bg-[#14171F] border border-[#262B38] focus:border-[#F5B900] focus:outline-none text-sm text-white placeholder:text-[#7B8396] transition-colors"
@@ -2049,7 +2597,7 @@ export function PublicMenuView({
                     id="public-combos-heading"
                     className="font-display text-base sm:text-lg font-extrabold text-white truncate"
                   >
-                    Combos Especiais
+                    {isAdega ? 'Combos da Adega' : 'Combos Especiais'}
                   </h2>
                 </div>
 
@@ -2073,19 +2621,35 @@ export function PublicMenuView({
               <div className="grid grid-cols-1 gap-3.5">
                 {filteredCombos.map((combo) => {
                   const qty = getItemQuantity('combo', combo.id);
-                  const itemsSummary = formatComboComposition(combo.items);
-                  const showComposition = shouldShowComboComposition(
-                    combo.description,
-                    combo.items,
-                  );
+                  const resolvedComboItems =
+                    isAdega && combo.components && combo.components.length > 0
+                      ? combo.components.map((c) => ({
+                          productName: c.productName,
+                          quantity: c.quantity,
+                          unitLabel: c.unitLabel,
+                        }))
+                      : combo.items;
+                  const itemsSummary = formatComboComposition(resolvedComboItems);
+                  const showComposition =
+                    isAdega && combo.components && combo.components.length > 0
+                      ? itemsSummary.length > 0
+                      : shouldShowComboComposition(combo.description, combo.items);
                   const titleParts = splitComboTitleHighlight(combo.name);
                   const promoBadge = comboPromoBadges[combo.id];
+                  const isComboUnavailable =
+                    storeSegment === 'adega' && combo.isAvailable === false;
+                  const comboSavings = isAdega
+                    ? computeComboSavings(combo, products)
+                    : null;
+                  const comboAddCheck = checkComboAdditionStock(combo, 1);
 
                   return (
                     <article
                       key={combo.id}
                       data-testid={`menu-combo-card-${combo.id}`}
-                      className="group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 sm:p-3.5 transition-colors duration-150 shadow-[0_8px_24px_rgba(0,0,0,0.28)]"
+                      className={`group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 sm:p-3.5 transition-colors duration-150 shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${
+                        isComboUnavailable ? 'opacity-75' : ''
+                      }`}
                     >
                       <div className="flex items-stretch gap-3 sm:gap-4">
                         <button
@@ -2149,6 +2713,30 @@ export function PublicMenuView({
                                 Inclui: {itemsSummary}
                               </p>
                             )}
+                            {isAdega && comboSavings && (
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                <span className="line-through text-[#9CA3AF] font-mono tabular-nums">
+                                  {formatCurrencyBRL(comboSavings.standaloneTotal)}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/35 text-[#4ADE80] font-bold">
+                                  Economia de {formatCurrencyBRL(comboSavings.savingsAmount)} (-{comboSavings.savingsPercent}%)
+                                </span>
+                              </div>
+                            )}
+                            {isComboUnavailable ? (
+                              <p className="text-xs font-semibold text-[#FCA5A5]">
+                                Indisponível no estoque
+                              </p>
+                            ) : (
+                              isAdega &&
+                              typeof combo.maxAvailableQty === 'number' &&
+                              combo.maxAvailableQty > 0 &&
+                              combo.maxAvailableQty <= 5 && (
+                                <p className="text-[11px] font-semibold text-[#FCD34D]">
+                                  Últimos {combo.maxAvailableQty} combos disponíveis
+                                </p>
+                              )
+                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -2156,13 +2744,22 @@ export function PublicMenuView({
                               {formatCurrencyBRL(combo.salePrice)}
                             </span>
 
-                            {qty === 0 ? (
+                            {isComboUnavailable ? (
                               <button
                                 type="button"
+                                disabled
+                                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-xl bg-[#242936] text-[#9CA3AF] text-xs font-bold inline-flex items-center gap-1.5 cursor-not-allowed shrink-0 whitespace-nowrap"
+                              >
+                                <span>Indisponível</span>
+                              </button>
+                            ) : qty === 0 ? (
+                              <button
+                                type="button"
+                                disabled={!comboAddCheck.allowed}
                                 onClick={() =>
                                   updateItemQuantity('combo', combo.id, 1)
                                 }
-                                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.22)]"
+                                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0 whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.22)]"
                               >
                                 <ShoppingCart className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Adicionar</span>
@@ -2184,11 +2781,12 @@ export function PublicMenuView({
                                 </span>
                                 <button
                                   type="button"
+                                  disabled={!comboAddCheck.allowed}
                                   onClick={() =>
                                     updateItemQuantity('combo', combo.id, 1)
                                   }
                                   aria-label={`Aumentar ${combo.name}`}
-                                  className="w-8 h-8 rounded-lg bg-[#F5B900] hover:bg-[#FFC928] flex items-center justify-center text-[#0B0D11] cursor-pointer transition-colors"
+                                  className="w-8 h-8 rounded-lg bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] flex items-center justify-center text-[#0B0D11] cursor-pointer disabled:cursor-not-allowed transition-colors"
                                 >
                                   <Plus className="w-4 h-4" />
                                 </button>
@@ -2204,7 +2802,7 @@ export function PublicMenuView({
             </section>
           )}
 
-          {/* Dynamic Category Product Sections (Bebidas Geladas + Lanches/Other Cards) */}
+          {/* Dynamic Category Product Sections (Bebidas Geladas + Lanches/Other Cards + Adega Catalog) */}
           {groupedProductSections.map((group) => (
             <section
               key={group.category}
@@ -2221,7 +2819,9 @@ export function PublicMenuView({
                     id={`public-cat-${group.category}`}
                     className="font-display text-base sm:text-lg font-extrabold text-white truncate"
                   >
-                    {formatCategorySectionTitle(group.category)}
+                    {isAdega
+                      ? group.category
+                      : formatCategorySectionTitle(group.category)}
                   </h2>
                 </div>
 
@@ -2242,7 +2842,7 @@ export function PublicMenuView({
                 )}
               </div>
 
-              {group.isBeverage ? (
+              {group.isBeverage && !isAdega ? (
                 <div
                   className={
                     categoryFilter === group.category
@@ -2349,15 +2949,51 @@ export function PublicMenuView({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   {group.items.map((product) => {
-                    const qty = getItemQuantity('product', product.id);
+                    const saleOptions = isAdega
+                      ? buildPublicProductSaleOptions(product)
+                      : [];
+                    const selectedOption = isAdega
+                      ? getSelectedProductOption(product)
+                      : null;
+                    const qty = isAdega && selectedOption
+                      ? getItemQuantity(
+                          'product',
+                          product.id,
+                          selectedOption.conversionSource,
+                          selectedOption.packagingConversionId,
+                        )
+                      : getItemQuantity('product', product.id);
                     const hasAddons = Boolean(
                       product.addonGroups?.some((g) => g.active && g.options.some((o) => o.active)),
                     );
+                    const volumeBadge = isAdega
+                      ? formatProductVolumeBadge(product)
+                      : '';
+                    const pendingDemand = isAdega
+                      ? (cartSummary.productDemandById[product.id] ?? 0)
+                      : 0;
+                    const stockState = isAdega
+                      ? getAdegaProductStockPresentation(product, pendingDemand)
+                      : null;
+                    const isOutOfStock = Boolean(
+                      isAdega && stockState?.status === 'out_of_stock',
+                    );
+                    const addCheck =
+                      isAdega && selectedOption
+                        ? checkProductAdditionStock(product, selectedOption, 1)
+                        : { allowed: true };
+                    const displayPrice =
+                      isAdega && selectedOption
+                        ? selectedOption.unitPrice
+                        : product.unitPrice;
 
                     return (
                       <article
                         key={product.id}
-                        className="group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 sm:p-3 flex items-stretch gap-3 transition-colors duration-150 shadow-[0_6px_20px_rgba(0,0,0,0.22)]"
+                        data-testid={`menu-product-card-${product.id}`}
+                        className={`group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 sm:p-3 flex items-stretch gap-3 transition-colors duration-150 shadow-[0_6px_20px_rgba(0,0,0,0.22)] ${
+                          isOutOfStock ? 'opacity-75' : ''
+                        }`}
                       >
                         <button
                           type="button"
@@ -2374,7 +3010,9 @@ export function PublicMenuView({
                               loading="lazy"
                               referrerPolicy="no-referrer"
                               onError={() => markImageBroken(product.imageUrl)}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                              className={`w-full h-full ${
+                                isAdega ? 'object-contain p-1.5' : 'object-cover'
+                              } group-hover:scale-105 transition-transform duration-200`}
                             />
                           ) : (
                             <CategoryGlyph
@@ -2386,9 +3024,18 @@ export function PublicMenuView({
 
                         <div className="min-w-0 flex-1 flex flex-col justify-between gap-2 py-0.5">
                           <div className="space-y-1 min-w-0">
-                            <p className="text-[11px] font-medium text-[#9CA3AF]">
-                              {product.category}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="text-[11px] font-medium text-[#9CA3AF]">
+                                {isAdega && product.brand
+                                  ? `${product.brand} · ${product.category}`
+                                  : product.category}
+                              </p>
+                              {isAdega && volumeBadge && (
+                                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#1D2230] border border-[#2C3344] text-[#D1D5DB]">
+                                  {volumeBadge}
+                                </span>
+                              )}
+                            </div>
                             <button
                               type="button"
                               onClick={() =>
@@ -2400,6 +3047,65 @@ export function PublicMenuView({
                                 {product.name}
                               </h3>
                             </button>
+                            {isAdega && product.description && (
+                              <p className="text-[11px] text-[#9CA3AF] line-clamp-1">
+                                {product.description}
+                              </p>
+                            )}
+                            {isAdega && stockState && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {stockState.status === 'out_of_stock' ? (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#FCA5A5]">
+                                    Sem estoque
+                                  </span>
+                                ) : stockState.status === 'low' ? (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F5B900]/15 border border-[#F5B900]/35 text-[#FCD34D]">
+                                    Últimas unidades ({formatStockQty(stockState.remainingQty, product.saleUnit || 'un')})
+                                  </span>
+                                ) : (
+                                  <span className="text-[10px] font-semibold text-[#4ADE80]">
+                                    Disponível
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            {isAdega && saleOptions.length > 1 && selectedOption && (
+                              <div className="flex flex-wrap gap-1 pt-1">
+                                {saleOptions.map((opt) => {
+                                  const isOptSelected = opt.key === selectedOption.key;
+                                  const optDisabled =
+                                    stockState?.tracksStock &&
+                                    !stockState.allowNegativeStock &&
+                                    roundQty(stockState.remainingQty) < roundQty(opt.factorToBase) &&
+                                    getItemQuantity(
+                                      'product',
+                                      product.id,
+                                      opt.conversionSource,
+                                      opt.packagingConversionId,
+                                    ) === 0;
+                                  return (
+                                    <button
+                                      key={opt.key}
+                                      type="button"
+                                      disabled={Boolean(optDisabled)}
+                                      onClick={() =>
+                                        setSelectedSaleOptionByProductId((prev) => ({
+                                          ...prev,
+                                          [product.id]: opt.key,
+                                        }))
+                                      }
+                                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                        isOptSelected
+                                          ? 'bg-[#F5B900]/20 border-[#F5B900] text-[#F5B900]'
+                                          : 'bg-[#0B0D11] border-[#262C3A] text-[#D1D5DB] hover:border-[#374151]'
+                                      }`}
+                                    >
+                                      {opt.displayLabel}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
                             {hasAddons && (
                               <p className="text-[11px] text-[#A0A8B8]">
                                 Toque para escolher adicionais
@@ -2408,17 +3114,45 @@ export function PublicMenuView({
                           </div>
 
                           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <span className="text-base sm:text-lg font-extrabold text-[#F5B900] font-mono tabular-nums whitespace-nowrap">
-                              {formatCurrencyBRL(product.unitPrice)}
-                            </span>
+                            <div className="flex flex-col">
+                              <span className="text-base sm:text-lg font-extrabold text-[#F5B900] font-mono tabular-nums whitespace-nowrap">
+                                {formatCurrencyBRL(displayPrice)}
+                              </span>
+                              {isAdega && selectedOption && selectedOption.factorToBase > 1 && (
+                                <span className="text-[10px] text-[#9CA3AF]">
+                                  {selectedOption.displayLabel}
+                                </span>
+                              )}
+                            </div>
 
-                            {qty === 0 ? (
+                            {isOutOfStock && qty === 0 ? (
                               <button
                                 type="button"
+                                disabled
+                                className="min-h-[36px] px-3 rounded-xl bg-[#242936] text-[#9CA3AF] text-xs font-bold inline-flex items-center gap-1.5 cursor-not-allowed whitespace-nowrap"
+                              >
+                                <span>Indisponível</span>
+                              </button>
+                            ) : qty === 0 ? (
+                              <button
+                                type="button"
+                                disabled={!addCheck.allowed}
                                 onClick={() =>
-                                  updateItemQuantity('product', product.id, 1)
+                                  updateItemQuantity(
+                                    'product',
+                                    product.id,
+                                    1,
+                                    selectedOption
+                                      ? {
+                                          conversionSource: selectedOption.conversionSource,
+                                          packagingConversionId:
+                                            selectedOption.packagingConversionId,
+                                          unitLabel: selectedOption.unitLabel,
+                                        }
+                                      : undefined,
+                                  )
                                 }
-                                className="min-h-[36px] px-3 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.2)]"
+                                className="min-h-[36px] px-3 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.2)]"
                               >
                                 <ShoppingCart className="w-3.5 h-3.5" aria-hidden="true" />
                                 <span>Adicionar</span>
@@ -2428,7 +3162,19 @@ export function PublicMenuView({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    updateItemQuantity('product', product.id, -1)
+                                    updateItemQuantity(
+                                      'product',
+                                      product.id,
+                                      -1,
+                                      selectedOption
+                                        ? {
+                                            conversionSource: selectedOption.conversionSource,
+                                            packagingConversionId:
+                                              selectedOption.packagingConversionId,
+                                            unitLabel: selectedOption.unitLabel,
+                                          }
+                                        : undefined,
+                                    )
                                   }
                                   aria-label={`Diminuir ${product.name}`}
                                   className="w-7 h-7 rounded-lg bg-[#181C24] hover:bg-[#232834] flex items-center justify-center text-white cursor-pointer transition-colors"
@@ -2440,11 +3186,24 @@ export function PublicMenuView({
                                 </span>
                                 <button
                                   type="button"
+                                  disabled={!addCheck.allowed}
                                   onClick={() =>
-                                    updateItemQuantity('product', product.id, 1)
+                                    updateItemQuantity(
+                                      'product',
+                                      product.id,
+                                      1,
+                                      selectedOption
+                                        ? {
+                                            conversionSource: selectedOption.conversionSource,
+                                            packagingConversionId:
+                                              selectedOption.packagingConversionId,
+                                            unitLabel: selectedOption.unitLabel,
+                                          }
+                                        : undefined,
+                                    )
                                   }
                                   aria-label={`Aumentar ${product.name}`}
-                                  className="w-7 h-7 rounded-lg bg-[#F5B900] hover:bg-[#FFC928] flex items-center justify-center text-[#0B0D11] cursor-pointer transition-colors"
+                                  className="w-7 h-7 rounded-lg bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] flex items-center justify-center text-[#0B0D11] cursor-pointer disabled:cursor-not-allowed transition-colors"
                                 >
                                   <Plus className="w-3.5 h-3.5" />
                                 </button>
@@ -2500,11 +3259,72 @@ export function PublicMenuView({
       {/* Storefront Footer */}
       <footer className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-6 border-t border-[#242936]/80 text-xs text-[#7B8396] flex flex-wrap items-center justify-between gap-2">
         <span>{store.storeName} · Pedido online direto com a loja</span>
+        {isAdega && (
+          <span className="text-[#F5B900] font-semibold">
+            Venda proibida a menores de 18 anos
+          </span>
+        )}
         {store.address && <span>{store.address}</span>}
       </footer>
 
       {/* Quick Item Inspector Modal */}
-      {inspectItem && (
+      {inspectItem && (() => {
+        const modalProductOptions =
+          inspectItem.kind === 'product' && isAdega
+            ? buildPublicProductSaleOptions(inspectItem.product)
+            : [];
+        const modalSelectedOption =
+          inspectItem.kind === 'product' && isAdega
+            ? modalProductOptions.find((o) => o.key === modalSaleOptionKey) ??
+              modalProductOptions[0]
+            : null;
+        const modalProductStock =
+          inspectItem.kind === 'product' && isAdega
+            ? getAdegaProductStockPresentation(
+                inspectItem.product,
+                cartSummary.productDemandById[inspectItem.product.id] ?? 0,
+              )
+            : null;
+        const modalStockCheck =
+          inspectItem.kind === 'combo'
+            ? checkComboAdditionStock(inspectItem.combo, modalQty)
+            : inspectItem.kind === 'product' && isAdega && modalSelectedOption
+              ? checkProductAdditionStock(
+                  inspectItem.product,
+                  modalSelectedOption,
+                  modalQty,
+                )
+              : { allowed: true };
+        const isModalUnavailable =
+          (inspectItem.kind === 'combo' &&
+            storeSegment === 'adega' &&
+            inspectItem.combo.isAvailable === false) ||
+          (inspectItem.kind === 'product' &&
+            isAdega &&
+            modalProductStock?.status === 'out_of_stock');
+        const modalResolvedItems =
+          inspectItem.kind === 'combo' &&
+          isAdega &&
+          inspectItem.combo.components &&
+          inspectItem.combo.components.length > 0
+            ? inspectItem.combo.components.map((c) => ({
+                productName: c.productName,
+                quantity: c.quantity,
+                unitLabel: c.unitLabel,
+              }))
+            : inspectItem.kind === 'combo'
+              ? inspectItem.combo.items
+              : [];
+        const modalComboSavings =
+          inspectItem.kind === 'combo' && isAdega
+            ? computeComboSavings(inspectItem.combo, products)
+            : null;
+        const modalProductVolume =
+          inspectItem.kind === 'product' && isAdega
+            ? formatProductVolumeBadge(inspectItem.product)
+            : '';
+
+        return (
         <div
           role="dialog"
           aria-modal="true"
@@ -2531,13 +3351,20 @@ export function PublicMenuView({
                   <p className="text-[11px] font-medium text-[#A0A8B8]">
                     {inspectItem.kind === 'combo'
                       ? 'Combo especial'
-                      : inspectItem.product.category}
+                      : isAdega && inspectItem.product.brand
+                        ? `${inspectItem.product.brand} · ${inspectItem.product.category}`
+                        : inspectItem.product.category}
                   </p>
                   <h3 className="font-display text-base font-bold text-white leading-snug">
                     {inspectItem.kind === 'combo'
                       ? inspectItem.combo.name
                       : inspectItem.product.name}
                   </h3>
+                  {isAdega && inspectItem.kind === 'product' && modalProductVolume && (
+                    <span className="inline-block mt-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#1D2230] border border-[#2C3344] text-[#D1D5DB]">
+                      {modalProductVolume}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -2576,7 +3403,11 @@ export function PublicMenuView({
                         : inspectItem.product.imageUrl,
                     )
                   }
-                  className="w-full h-full object-cover"
+                  className={`w-full h-full ${
+                    isAdega && inspectItem.kind === 'product'
+                      ? 'object-contain p-3'
+                      : 'object-cover'
+                  }`}
                 />
               </div>
             )}
@@ -2588,10 +3419,65 @@ export function PublicMenuView({
                     {inspectItem.combo.description}
                   </p>
                 )}
-                {inspectItem.combo.items.length > 0 && (
+                {modalResolvedItems.length > 0 && (
                   <p className="text-[#9CA3AF]">
-                    Composição: {formatComboComposition(inspectItem.combo.items)}
+                    Composição: {formatComboComposition(modalResolvedItems)}
                   </p>
+                )}
+                {modalComboSavings && (
+                  <p className="text-[#4ADE80] font-semibold">
+                    Economia de {formatCurrencyBRL(modalComboSavings.savingsAmount)} (-{modalComboSavings.savingsPercent}%)
+                  </p>
+                )}
+              </div>
+            )}
+
+            {inspectItem.kind === 'product' && isAdega && (
+              <div className="space-y-3">
+                {inspectItem.product.description && (
+                  <p className="text-xs text-[#D1D5DB] leading-relaxed">
+                    {inspectItem.product.description}
+                  </p>
+                )}
+                {modalProductOptions.length > 0 && modalSelectedOption && (
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-medium text-[#D1D5DB]">
+                      Escolha a apresentação
+                    </span>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {modalProductOptions.map((opt) => {
+                        const selected = opt.key === modalSelectedOption.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => {
+                              setModalSaleOptionKey(opt.key);
+                              setSelectedSaleOptionByProductId((prev) => ({
+                                ...prev,
+                                [inspectItem.product.id]: opt.key,
+                              }));
+                            }}
+                            className={`px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+                              selected
+                                ? 'bg-[#F5B900]/15 border-[#F5B900] text-white'
+                                : 'bg-[#0A0C10] border-[#242936] text-[#D1D5DB] hover:border-[#374151]'
+                            }`}
+                          >
+                            <span className="font-semibold">
+                              {opt.displayLabel}
+                              {opt.factorToBase > 1
+                                ? ` (${opt.factorToBase} un.)`
+                                : ''}
+                            </span>
+                            <span className="font-mono font-bold text-[#F5B900]">
+                              {formatCurrencyBRL(opt.unitPrice)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 )}
               </div>
             )}
@@ -2671,7 +3557,11 @@ export function PublicMenuView({
                 maxLength={200}
                 value={modalNote}
                 onChange={(e) => setModalNote(e.target.value)}
-                placeholder="Ex: sem cebola, maionese à parte..."
+                placeholder={
+                  isAdega
+                    ? 'Ex: bem gelada, entregar na portaria...'
+                    : 'Ex: sem cebola, maionese à parte...'
+                }
                 className="w-full min-h-[42px] px-3 rounded-xl bg-[#0A0C10] border border-[#242936] focus:border-[#F5B900] focus:outline-none text-sm text-white"
               />
             </div>
@@ -2685,13 +3575,32 @@ export function PublicMenuView({
               </div>
             )}
 
+            {isModalUnavailable && (
+              <div
+                role="status"
+                className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs font-semibold text-[#FCA5A5]"
+              >
+                Indisponível no estoque no momento.
+              </div>
+            )}
+
+            {!isModalUnavailable && isAdega && !modalStockCheck.allowed && (
+              <div
+                role="status"
+                className="p-3 rounded-xl bg-[#F5B900]/10 border border-[#F5B900]/30 text-xs font-semibold text-[#FCD34D]"
+              >
+                {modalStockCheck.message}
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-3 pt-1">
               <div className="inline-flex items-center gap-2 bg-[#0A0C10] border border-[#242936] rounded-xl p-1">
                 <button
                   type="button"
+                  disabled={isModalUnavailable}
                   onClick={() => setModalQty((q) => Math.max(1, q - 1))}
                   aria-label="Diminuir quantidade"
-                  className="w-9 h-9 rounded-lg bg-[#181C24] flex items-center justify-center text-white cursor-pointer"
+                  className="w-9 h-9 rounded-lg bg-[#181C24] flex items-center justify-center text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
@@ -2700,9 +3609,10 @@ export function PublicMenuView({
                 </span>
                 <button
                   type="button"
+                  disabled={isModalUnavailable}
                   onClick={() => setModalQty((q) => Math.min(99, q + 1))}
                   aria-label="Aumentar quantidade"
-                  className="w-9 h-9 rounded-lg bg-[#181C24] flex items-center justify-center text-white cursor-pointer"
+                  className="w-9 h-9 rounded-lg bg-[#181C24] flex items-center justify-center text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -2710,7 +3620,11 @@ export function PublicMenuView({
 
               <button
                 type="button"
+                disabled={isModalUnavailable || !modalStockCheck.allowed}
                 onClick={() => {
+                  if (isModalUnavailable || !modalStockCheck.allowed) {
+                    return;
+                  }
                   if (inspectItem.kind === 'product') {
                     const invalid = (inspectItem.product.addonGroups || []).find(
                       (g) =>
@@ -2741,16 +3655,30 @@ export function PublicMenuView({
                             optionIds: modalAddonSelections[g.id] || [],
                           }))
                       : [],
+                    modalSelectedOption
+                      ? {
+                          conversionSource: modalSelectedOption.conversionSource,
+                          packagingConversionId:
+                            modalSelectedOption.packagingConversionId,
+                          unitLabel: modalSelectedOption.unitLabel,
+                        }
+                      : undefined,
                   );
                 }}
-                className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs sm:text-sm font-bold inline-flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs sm:text-sm font-bold inline-flex items-center justify-between gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
               >
-                <span>Adicionar à sacola</span>
+                <span>
+                  {isModalUnavailable
+                    ? 'Indisponível no estoque'
+                    : 'Adicionar à sacola'}
+                </span>
                 <span className="font-mono tabular-nums">
                   {formatCurrencyBRL(
                     (inspectItem.kind === 'combo'
                       ? inspectItem.combo.salePrice
-                      : inspectItem.product.unitPrice +
+                      : (modalSelectedOption
+                          ? modalSelectedOption.unitPrice
+                          : inspectItem.product.unitPrice) +
                         (inspectItem.product.addonGroups || []).reduce(
                           (sum, group) =>
                             sum +
@@ -2765,6 +3693,70 @@ export function PublicMenuView({
                         )) * modalQty,
                   )}
                 </span>
+              </button>
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* 18+ Legal Confirmation Modal for Adega */}
+      {isAdega && showAgeModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmação de maioridade"
+          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md bg-[#14171F] border border-[#F5B900]/50 rounded-2xl p-5 space-y-4 shadow-[0_20px_50px_rgba(0,0,0,0.65)]">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-[#F5B900]/15 border border-[#F5B900]/40 flex items-center justify-center shrink-0">
+                <ShieldAlert className="w-5 h-5 text-[#F5B900]" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <h3 className="font-display text-base font-extrabold text-white">
+                  Venda proibida a menores de 18 anos
+                </h3>
+                <p className="text-xs text-[#D1D5DB] leading-relaxed">
+                  De acordo com a legislação brasileira, a venda de bebidas alcoólicas e produtos restritos para menores de 18 anos é proibida.
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#0B0D11] border border-[#242936] text-[11px] text-[#9CA3AF] leading-relaxed">
+              A confirmação online declara sua maioridade, mas não dispensa a conferência de documento oficial com foto no momento da entrega ou retirada no balcão.
+            </div>
+
+            <label className="flex items-start gap-2.5 text-xs text-white cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={ageCheckChecked}
+                onChange={(e) => setAgeCheckChecked(e.target.checked)}
+                className="mt-0.5 accent-[#F5B900] w-4 h-4 shrink-0"
+              />
+              <span>
+                Declaro ter 18 anos ou mais e estar ciente da conferência de documento com foto na entrega/retirada.
+              </span>
+            </label>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAgeModal(false);
+                  setPendingAgeAction(null);
+                }}
+                className="min-h-[42px] px-4 rounded-xl border border-[#242936] text-xs font-semibold text-[#D1D5DB] hover:text-white cursor-pointer"
+              >
+                Agora não
+              </button>
+              <button
+                type="button"
+                disabled={!ageCheckChecked}
+                onClick={handleConfirmAgeMajority}
+                className="min-h-[42px] px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed transition-colors"
+              >
+                Tenho 18 anos ou mais
               </button>
             </div>
           </div>

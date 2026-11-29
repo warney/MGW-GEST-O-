@@ -189,9 +189,10 @@ export function calculateComboCompositionMetrics(params: {
     const qty = roundQty(Number(comp.quantity) || 0);
     if (qty <= 0) continue;
 
-    const pkg = comp.packagingConversionId
+    const rawPkg = comp.packagingConversionId
       ? pkgMap.get(comp.packagingConversionId)
       : undefined;
+    const pkg = rawPkg?.active ? rawPkg : undefined;
     const conversionFactor = pkg
       ? roundQty(pkg.factorToBase)
       : roundQty(Math.max(0.001, Number(comp.conversionFactor) || 1));
@@ -408,7 +409,7 @@ export function validateAdegaComboInput(params: {
     }
     if (rawComp.packagingConversionId) {
       const pkg = pkgMap.get(rawComp.packagingConversionId);
-      if (!pkg || pkg.productId !== prod.id) {
+      if (!pkg || !pkg.active || pkg.productId !== prod.id) {
         throw new Error(
           `Embalagem de conversão inválida para "${prod.name}".`,
         );

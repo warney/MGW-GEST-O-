@@ -14,9 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import {
+  type AdegaSaleInput,
+  type AdegaSaleMutationResult,
   type ComboRecord,
   type DeliveryCustomerAddressRecord,
   type DeliveryCustomerRecord,
+  type InventoryBalanceRecord,
+  type InventoryPackagingConversionRecord,
   normalizePaymentMethod,
   PAYMENT_METHODS,
   type PaymentMethod,
@@ -25,6 +29,7 @@ import {
   type SaleOrderDraftItem,
   type SaleRecord,
 } from '../types/finance';
+import type { BusinessSegment } from '../types/segments';
 import {
   buildSaleInputFromOrder,
   calculateSaleTotal,
@@ -37,6 +42,7 @@ import {
 } from '../utils/finance';
 import { formatCustomerPhoneBR, normalizeCustomerPhone } from '../utils/deliveryCustomers';
 import { fromSaleRecord, type PrintPaperFormat } from '../utils/orderPrint';
+import { AdegaSaleModal } from './AdegaSaleModal';
 import { OrderPrintModal } from './OrderPrintModal';
 
 interface SaleModalProps {
@@ -50,8 +56,12 @@ interface SaleModalProps {
   combos: ComboRecord[];
   deliveryCustomers?: DeliveryCustomerRecord[];
   deliveryCustomerAddresses?: DeliveryCustomerAddressRecord[];
+  businessSegment?: BusinessSegment;
+  balances?: InventoryBalanceRecord[];
+  packagingConversions?: InventoryPackagingConversionRecord[];
   onClose: () => void;
   onSubmit: (input: SaleInput, editingId?: string) => Promise<SaleRecord | void>;
+  onSubmitAdegaSale?: (input: AdegaSaleInput) => Promise<AdegaSaleMutationResult>;
   onRequestPrintSale?: (sale: SaleRecord, preferredFormat?: PrintPaperFormat) => void;
 }
 
@@ -93,7 +103,35 @@ function buildDraftFromSale(sale: SaleRecord): SaleOrderDraftItem[] {
   ];
 }
 
-export function SaleModal({
+export function SaleModal(props: SaleModalProps) {
+  if (
+    props.businessSegment === 'adega' &&
+    !props.editingSale &&
+    props.onSubmitAdegaSale
+  ) {
+    return (
+      <AdegaSaleModal
+        isOpen={props.isOpen}
+        establishmentName={props.establishmentName}
+        storePhone={props.storePhone}
+        storeAddress={props.storeAddress}
+        products={props.products}
+        combos={props.combos}
+        balances={props.balances ?? []}
+        packagingConversions={props.packagingConversions ?? []}
+        deliveryCustomers={props.deliveryCustomers}
+        deliveryCustomerAddresses={props.deliveryCustomerAddresses}
+        onClose={props.onClose}
+        onSubmitAdegaSale={props.onSubmitAdegaSale}
+        onRequestPrintSale={props.onRequestPrintSale}
+      />
+    );
+  }
+
+  return <LanchoneteSaleModal {...props} />;
+}
+
+function LanchoneteSaleModal({
   isOpen,
   editingSale,
   defaultUnitPrice,

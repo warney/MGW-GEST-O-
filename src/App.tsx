@@ -20,6 +20,7 @@ import {
   cancelDeliveryDispatch,
   cancelInventoryCount,
   completeTenantOnboarding,
+  createAdegaSale,
   createDeliveryCourier,
   createDeliveryCustomer,
   createDeliveryRegion,
@@ -45,6 +46,8 @@ import {
   recordInventoryMovement,
   requestPasswordReset,
   respondDeliveryDispatch,
+  reverseAdegaSale,
+  saveAdegaComboWithComposition,
   updateAccountPassword,
   registerWithEmailPassword,
   registerPartnerWithEmailPassword,
@@ -82,6 +85,9 @@ import type { BusinessSegment } from './types/segments';
 import { normalizeBusinessSegment } from './services/segmentEngine';
 import { hasTenantPermission, selectAuthorizedTenant } from './services/rbacPolicy';
 import {
+  type AdegaSaleInput,
+  type AdegaSaleMutationResult,
+  type AdegaSaleReversalInput,
   type AppRoute,
   type AuthSessionUser,
   type ComboInput,
@@ -156,6 +162,8 @@ import {
   playNewOrderAlertChime,
   unlockAlertAudio,
 } from './utils/soundAlert';
+import { AdegaDashboardView } from './components/AdegaDashboardView';
+import { AdegaReportsView } from './components/AdegaReportsView';
 import { DashboardView } from './components/DashboardView';
 import { DeliveryCouriersView } from './components/DeliveryCouriersView';
 import { DeliveryCustomersView } from './components/DeliveryCustomersView';
@@ -290,6 +298,15 @@ export default function App() {
     );
     if (iconLink) {
       iconLink.href = isPublicMenuApp ? '/icon-cardapio.svg' : '/icon.svg';
+    }
+
+    const appleTouchIcon = document.querySelector<HTMLLinkElement>(
+      'link[rel="apple-touch-icon"]',
+    );
+    if (appleTouchIcon) {
+      appleTouchIcon.href = isPublicMenuApp
+        ? '/apple-touch-icon-cardapio.png'
+        : '/apple-touch-icon.png';
     }
   }, [publicRoute.kind]);
 
@@ -1181,6 +1198,38 @@ export default function App() {
     showToast('Venda excluída.');
   }
 
+  async function handleCreateAdegaSale(
+    input: AdegaSaleInput,
+  ): Promise<AdegaSaleMutationResult> {
+    if (!dataContext) {
+      throw new Error('Contexto do estabelecimento indisponível.');
+    }
+    const result = await createAdegaSale(dataContext, input);
+    showToast(
+      result.duplicate
+        ? 'Venda já registrada anteriormente.'
+        : 'Venda registrada e estoque atualizado.',
+    );
+    return result;
+  }
+
+  async function handleReverseAdegaSale(
+    input: AdegaSaleReversalInput,
+  ): Promise<AdegaSaleMutationResult> {
+    if (!dataContext) {
+      throw new Error('Contexto do estabelecimento indisponível.');
+    }
+    const result = await reverseAdegaSale(dataContext, input);
+    showToast(
+      result.duplicate
+        ? 'Esta reversão já foi aplicada.'
+        : input.action === 'refunded'
+          ? 'Venda estornada e estoque devolvido.'
+          : 'Venda cancelada e estoque devolvido.',
+    );
+    return result;
+  }
+
   async function handleSaveExpense(input: ExpenseInput, editingId?: string) {
     if (!editingId && isLikelyDuplicateExpense(expenses, input)) {
       throw new Error(
@@ -1240,6 +1289,20 @@ export default function App() {
     if (!dataContext) return;
     await updateCombo(dataContext, comboId, input);
     showToast('Combo atualizado.');
+  }
+
+  async function handleSaveAdegaCombo(
+    input: ComboInput,
+    editingComboId?: string,
+  ): Promise<string> {
+    if (!dataContext) return '';
+    const savedId = await saveAdegaComboWithComposition(
+      dataContext,
+      input,
+      editingComboId,
+    );
+    showToast(editingComboId ? 'Combo atualizado.' : 'Combo cadastrado.');
+    return savedId;
   }
 
   async function handleSaveDigitalMenuSettings(next: DigitalMenuSettingsInput) {
@@ -2065,11 +2128,15 @@ export default function App() {
         combos={combos}
         deliveryCustomers={deliveryCustomers}
         deliveryCustomerAddresses={deliveryCustomerAddresses}
+        businessSegment={activeSegment}
+        balances={inventory.balances}
+        packagingConversions={inventory.packagingConversions}
         onClose={() => {
           setSaleModalOpen(false);
           setEditingSale(null);
         }}
         onSubmit={handleSaveSale}
+        onSubmitAdegaSale={handleCreateAdegaSale}
         onRequestPrintSale={(sale, format) => {
           setSaleModalOpen(false);
           setEditingSale(null);
@@ -2175,29 +2242,69 @@ export default function App() {
         </div>
       ) : (
         <>
-          {effectiveRoute === 'dashboard' && canViewDashboard && (
-            <DashboardView
-              sales={sales}
-              expenses={expenses}
-              settings={settings}
-              onlineOrders={onlineOrders}
-              userEmail={user.email}
-              isLoading={dataLoading}
-              onOpenNewSale={() => {
-                if (!canCreateSales) return;
-                setEditingSale(null);
-                setSaleModalOpen(true);
-              }}
-              onOpenNewExpense={() => {
-                if (!canCreateExpenses) return;
-                setEditingExpense(null);
-                setExpenseModalOpen(true);
-              }}
-              onOpenOrders={() => {
-                if (canReadSales) setRoute('orders');
-              }}
-            />
-          )}
+          {effectiveRoute === 'dashboard' &&
+            canViewDashboard &&
+            (activeSegment === 'adega' ? (
+              <AdegaDashboardView
+                sales={sales}
+                expenses={expenses}
+                products={products}
+                combos={combos}
+                inventory={inventory}
+                settings={settings}
+                onlineOrders={onlineOrders}
+                dataContext={dataContext}
+                establishmentName={
+                  digitalMenuSettings.storeName ||
+                  settings.establishmentName ||
+                  activeTenant.name
+                }
+                userEmail={user.email}
+                isLoading={dataLoading}
+                errorMessage={dataError}
+                onOpenNewSale={() => {
+                  if (!canCreateSales) return;
+                  setEditingSale(null);
+                  setSaleModalOpen(true);
+                }}
+                onOpenNewExpense={() => {
+                  if (!canCreateExpenses) return;
+                  setEditingExpense(null);
+                  setExpenseModalOpen(true);
+                }}
+                onOpenOrders={() => {
+                  if (canReadSales) setRoute('orders');
+                }}
+                onOpenInventory={
+                  canReadInventory ? () => setRoute('inventory') : undefined
+                }
+                onOpenReports={
+                  canViewReports ? () => setRoute('reports') : undefined
+                }
+              />
+            ) : (
+              <DashboardView
+                sales={sales}
+                expenses={expenses}
+                settings={settings}
+                onlineOrders={onlineOrders}
+                userEmail={user.email}
+                isLoading={dataLoading}
+                onOpenNewSale={() => {
+                  if (!canCreateSales) return;
+                  setEditingSale(null);
+                  setSaleModalOpen(true);
+                }}
+                onOpenNewExpense={() => {
+                  if (!canCreateExpenses) return;
+                  setEditingExpense(null);
+                  setExpenseModalOpen(true);
+                }}
+                onOpenOrders={() => {
+                  if (canReadSales) setRoute('orders');
+                }}
+              />
+            ))}
 
           {effectiveRoute === 'orders' && canReadSales && (
             <OrdersCenterView
@@ -2403,6 +2510,7 @@ export default function App() {
           {effectiveRoute === 'sales' && (canReadSales || canCreateSales) && (
             <SalesView
               sales={sales}
+              businessSegment={activeSegment}
               establishmentName={
                 digitalMenuSettings.storeName ||
                 settings.establishmentName ||
@@ -2413,6 +2521,7 @@ export default function App() {
               canCreateSales={canCreateSales}
               canEditSales={canEditSales}
               canDeleteSales={canDeleteSales}
+              canReverseAdegaSales={canEditSales}
               isLoading={dataLoading}
               errorMessage={dataError}
               onRetry={() => void handleRefreshOrders()}
@@ -2427,6 +2536,7 @@ export default function App() {
                 setSaleModalOpen(true);
               }}
               onDeleteSale={handleDeleteSale}
+              onReverseAdegaSale={handleReverseAdegaSale}
               onPrintSale={(sale) => setPrintingSale({ sale })}
             />
           )}
@@ -2454,13 +2564,31 @@ export default function App() {
             />
           )}
 
-          {effectiveRoute === 'reports' && canViewReports && (
-            <ReportsView
-              sales={sales}
-              expenses={expenses}
-              settings={settings}
-            />
-          )}
+          {effectiveRoute === 'reports' &&
+            canViewReports &&
+            (activeSegment === 'adega' ? (
+              <AdegaReportsView
+                sales={sales}
+                expenses={expenses}
+                products={products}
+                combos={combos}
+                inventory={inventory}
+                settings={settings}
+                dataContext={dataContext}
+                establishmentName={
+                  digitalMenuSettings.storeName ||
+                  settings.establishmentName ||
+                  activeTenant.name
+                }
+                isLoading={dataLoading}
+              />
+            ) : (
+              <ReportsView
+                sales={sales}
+                expenses={expenses}
+                settings={settings}
+              />
+            ))}
 
           {effectiveRoute === 'inventory' && canReadInventory && (
             <InventoryView
@@ -2513,6 +2641,9 @@ export default function App() {
               onUpdateProduct={handleUpdateProduct}
               onCreateCombo={handleCreateCombo}
               onUpdateCombo={handleUpdateCombo}
+              onSaveAdegaCombo={handleSaveAdegaCombo}
+              inventoryBalances={inventory.balances}
+              packagingConversions={inventory.packagingConversions}
               onSeedCatalog={handleSeedCatalog}
               onPreviewPublicMenu={(slug) =>
                 navigatePublicPath(slug ? `/cardapio/${slug}` : '/cardapio')

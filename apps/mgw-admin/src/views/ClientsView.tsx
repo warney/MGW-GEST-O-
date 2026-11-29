@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { PendingIntegrationBanner } from '../components/PendingIntegrationBanner';
 import { ReasonConfirmModal } from '../components/ReasonConfirmModal';
+import { SegmentIndicator } from '../components/SegmentIndicator';
 import { StatusIndicator } from '../components/StatusIndicator';
 import {
   fetchClients,
@@ -386,7 +387,7 @@ export function ClientsView({
                         className="rounded-lg border border-slate-200 bg-white p-3 space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
+                          <div className="min-w-0 space-y-1">
                             <p className="text-xs font-medium text-slate-900 truncate">
                               {m.tenantName}
                               {selectedClient.default_tenant_id === m.tenantId && (
@@ -395,9 +396,12 @@ export function ClientsView({
                                 </span>
                               )}
                             </p>
-                            <p className="text-[11px] font-mono text-slate-500 truncate">
-                              {m.tenantSlug} · papel: {m.role}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <SegmentIndicator segment={m.businessSegment} />
+                              <span className="text-[11px] font-mono text-slate-500 truncate">
+                                {m.tenantSlug} · papel: {m.role}
+                              </span>
+                            </div>
                           </div>
                           <StatusIndicator
                             status={m.memberActive ? 'active' : 'suspended'}

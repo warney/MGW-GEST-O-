@@ -27,6 +27,8 @@ import type {
   ComboInput,
   ComboProductItem,
   ComboRecord,
+  InventoryBalanceRecord,
+  InventoryPackagingConversionRecord,
   ProductCategory,
   ProductInput,
   ProductPackageType,
@@ -50,6 +52,12 @@ import {
   type CatalogStatusFilter,
   type RawCategoryRow,
 } from '../utils/catalogSummary';
+import {
+  ADEGA_COMBO_CATEGORIES,
+  calculateComboCompositionMetrics,
+  evaluateComboStockAvailability,
+  extractNormalizedComboComponents,
+} from '../utils/combosComposition';
 import { formatCurrencyBRL } from '../utils/finance';
 import { generateDraftEntityId } from '../utils/imageUpload';
 import {
@@ -71,6 +79,7 @@ import {
   ComboFormModal,
   ProductFormModal,
 } from './CatalogModals';
+import { AdegaComboFormModal } from './combos/AdegaComboFormModal';
 
 interface ProductsCombosManagerProps {
   workspaceId: string;
@@ -78,10 +87,13 @@ interface ProductsCombosManagerProps {
   products: ProductRecord[];
   combos: ComboRecord[];
   defaultXSaladaPrice: number;
+  inventoryBalances?: InventoryBalanceRecord[];
+  packagingConversions?: InventoryPackagingConversionRecord[];
   onCreateProduct: (input: ProductInput) => Promise<string>;
   onUpdateProduct: (productId: string, input: ProductInput) => Promise<void>;
   onCreateCombo: (input: ComboInput) => Promise<string>;
   onUpdateCombo: (comboId: string, input: ComboInput) => Promise<void>;
+  onSaveAdegaCombo?: (input: ComboInput, editingComboId?: string) => Promise<string>;
   onSeedCatalog: () => Promise<void>;
   isLoading?: boolean;
 }
@@ -92,10 +104,13 @@ export function ProductsCombosManager({
   products,
   combos,
   defaultXSaladaPrice,
+  inventoryBalances = [],
+  packagingConversions = [],
   onCreateProduct,
   onUpdateProduct,
   onCreateCombo,
   onUpdateCombo,
+  onSaveAdegaCombo,
   onSeedCatalog,
   isLoading = false,
 }: ProductsCombosManagerProps) {
@@ -127,6 +142,7 @@ export function ProductsCombosManager({
     useState<CatalogStatusFilter>('all');
 
   const [comboSearch, setComboSearch] = useState('');
+  const [comboCategoryFilter, setComboCategoryFilter] = useState('all');
   const [comboStatusFilter, setComboStatusFilter] =
     useState<CatalogStatusFilter>('all');
 
@@ -400,13 +416,22 @@ export function ProductsCombosManager({
     [products, productSearch, productCategoryFilter, productStatusFilter],
   );
 
+  const adegaComboCategoryOptions = useMemo(() => {
+    const set = new Set<string>(ADEGA_COMBO_CATEGORIES);
+    for (const c of combos) {
+      if (c.category && c.category.trim()) set.add(c.category.trim());
+    }
+    return Array.from(set);
+  }, [combos]);
+
   const filteredCombos = useMemo(
     () =>
       filterCombosForCatalog(combos, {
         search: comboSearch,
         status: comboStatusFilter,
+        category: isAdega ? comboCategoryFilter : undefined,
       }),
-    [combos, comboSearch, comboStatusFilter],
+    [combos, comboSearch, comboStatusFilter, isAdega, comboCategoryFilter],
   );
 
   const filteredCategories = useMemo(() => {
@@ -812,16 +837,38 @@ export function ProductsCombosManager({
 
   async function handleToggleComboActive(c: ComboRecord) {
     try {
-      await onUpdateCombo(c.id, {
-        name: c.name,
-        description: c.description,
-        items: c.items,
-        salePrice: c.salePrice,
-        estimatedCost: c.estimatedCost,
-        active: !c.active,
-        imageUrl: c.imageUrl || '',
-        imagePath: c.imagePath || '',
-      });
+      const normalizedComps = isAdega
+        ? extractNormalizedComboComponents(c, products)
+        : [];
+      if (isAdega && onSaveAdegaCombo && normalizedComps.length > 0) {
+        await onSaveAdegaCombo(
+          {
+            name: c.name,
+            description: c.description,
+            category: c.category || '',
+            notes: c.notes || '',
+            items: c.items,
+            components: normalizedComps,
+            salePrice: c.salePrice,
+            estimatedCost: c.estimatedCost,
+            active: !c.active,
+            imageUrl: c.imageUrl || '',
+            imagePath: c.imagePath || '',
+          },
+          c.id,
+        );
+      } else {
+        await onUpdateCombo(c.id, {
+          name: c.name,
+          description: c.description,
+          items: c.items,
+          salePrice: c.salePrice,
+          estimatedCost: c.estimatedCost,
+          active: !c.active,
+          imageUrl: c.imageUrl || '',
+          imagePath: c.imagePath || '',
+        });
+      }
       showNotice(
         c.active ? `Combo "${c.name}" desativado.` : `Combo "${c.name}" reativado.`,
       );
@@ -1847,6 +1894,28 @@ export function ProductsCombosManager({
               />
             </div>
 
+            {isAdega && (
+              <div className="relative sm:min-w-[180px]">
+                <select
+                  aria-label="Filtrar categoria de combos"
+                  value={comboCategoryFilter}
+                  onChange={(e) => setComboCategoryFilter(e.target.value)}
+                  className="w-full appearance-none min-h-[42px] pl-3.5 pr-8 rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] focus:bg-white focus:border-[#F5B900] focus:outline-none text-xs sm:text-[13px] font-semibold text-[#172033] cursor-pointer"
+                >
+                  <option value="all">Todas as categorias</option>
+                  {adegaComboCategoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  className="w-4 h-4 text-[#778094] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+              </div>
+            )}
+
             <div className="relative sm:min-w-[156px]">
               <select
                 aria-label="Filtrar status de combos"
@@ -1883,8 +1952,9 @@ export function ProductsCombosManager({
                   Nenhum combo cadastrado ainda.
                 </p>
                 <p className="text-xs text-[#778094] max-w-md mx-auto">
-                  Agrupe lanches e bebidas em combos promocionais para agilizar
-                  o registro de vendas e destacar ofertas no cardápio digital.
+                  {isAdega
+                    ? 'Monte kits comerciais com gin, energético, gelo e outros produtos do estoque, com custo e disponibilidade calculados automaticamente.'
+                    : 'Agrupe lanches e bebidas em combos promocionais para agilizar o registro de vendas e destacar ofertas no cardápio digital.'}
                 </p>
               </div>
               <button
@@ -1906,6 +1976,7 @@ export function ProductsCombosManager({
                 type="button"
                 onClick={() => {
                   setComboSearch('');
+                  setComboCategoryFilter('all');
                   setComboStatusFilter('all');
                 }}
                 className="mgw-btn-secondary"
@@ -1921,6 +1992,27 @@ export function ProductsCombosManager({
                   0,
                 );
                 const imgBroken = Boolean(brokenComboImages[c.id]);
+
+                const adegaNormalized = isAdega
+                  ? extractNormalizedComboComponents(c, products)
+                  : [];
+                const adegaMetrics = isAdega
+                  ? calculateComboCompositionMetrics({
+                      components: adegaNormalized,
+                      products,
+                      balances: inventoryBalances,
+                      packagingConversions,
+                      salePrice: c.salePrice,
+                    })
+                  : null;
+                const adegaStock = isAdega
+                  ? evaluateComboStockAvailability({
+                      combo: c,
+                      products,
+                      balances: inventoryBalances,
+                      requestedQuantity: 1,
+                    })
+                  : null;
 
                 return (
                   <article
@@ -1963,6 +2055,11 @@ export function ProductsCombosManager({
                               · {c.active ? 'Ativo' : 'Inativo'}
                             </span>
                           </div>
+                          {isAdega && c.category && (
+                            <p className="text-[11px] font-semibold text-[#92400E] mt-0.5 truncate">
+                              {c.category}
+                            </p>
+                          )}
                           <p className="text-xs text-[#778094] mt-1 line-clamp-2">
                             {c.description ||
                               c.items
@@ -1980,27 +2077,86 @@ export function ProductsCombosManager({
                     {/* Composição resumida */}
                     <div className="bg-[#F7F8FC] border border-[#E8EAF0] rounded-xl px-3 py-2 text-[11px] text-[#778094] space-y-1">
                       <p className="font-semibold text-[#172033]">
-                        Composição ({c.items.length}{' '}
-                        {c.items.length === 1 ? 'item' : 'itens'})
+                        Composição (
+                        {isAdega && adegaMetrics
+                          ? `${adegaMetrics.componentsCount} ${
+                              adegaMetrics.componentsCount === 1
+                                ? 'componente'
+                                : 'componentes'
+                            }`
+                          : `${c.items.length} ${
+                              c.items.length === 1 ? 'item' : 'itens'
+                            }`}
+                        )
                       </p>
                       <p className="truncate">
-                        {c.items
-                          .map((i) => `${i.quantity}× ${i.productName}`)
-                          .join(' · ')}
+                        {isAdega && adegaMetrics && adegaMetrics.components.length > 0
+                          ? adegaMetrics.components
+                              .map(
+                                (comp) =>
+                                  `${comp.quantity}× ${comp.product.name} (${comp.unitLabel})`,
+                              )
+                              .join(' · ')
+                          : c.items
+                              .map((i) => `${i.quantity}× ${i.productName}`)
+                              .join(' · ')}
                       </p>
+                      {isAdega && adegaMetrics && (
+                        <p className="font-mono tabular-nums text-[11px] text-[#172033] pt-0.5">
+                          Custo real {formatCurrencyBRL(adegaMetrics.realComponentCost)}
+                          {' · '}Lucro{' '}
+                          <span
+                            className={
+                              adegaMetrics.estimatedProfit < 0
+                                ? 'text-[#B91C1C] font-bold'
+                                : 'text-[#065F46] font-bold'
+                            }
+                          >
+                            {formatCurrencyBRL(adegaMetrics.estimatedProfit)}
+                          </span>
+                          {adegaMetrics.marginPercent !== null
+                            ? ` (${adegaMetrics.marginPercent.toFixed(1)}%)`
+                            : ''}
+                        </p>
+                      )}
                     </div>
 
                     <div className="pt-3 border-t border-[#E8EAF0] flex items-center justify-between gap-2 text-[11px] text-[#778094]">
-                      <span className="font-mono tabular-nums truncate">
-                        {xSaladasInCombo > 0
-                          ? `${xSaladasInCombo} X-Salada${
-                              xSaladasInCombo > 1 ? 's' : ''
-                            }`
-                          : 'Sem X-Salada'}
-                        {c.estimatedCost > 0
-                          ? ` · Custo est. ${formatCurrencyBRL(c.estimatedCost)}`
-                          : ''}
-                      </span>
+                      {isAdega && adegaStock ? (
+                        <span
+                          className={`font-mono tabular-nums truncate font-semibold ${
+                            adegaStock.available ? 'text-[#065F46]' : 'text-[#B91C1C]'
+                          }`}
+                          title={
+                            adegaStock.limitingProductName
+                              ? `Gargalo: ${adegaStock.limitingProductName}`
+                              : undefined
+                          }
+                        >
+                          {adegaStock.maxProducibleQty === null
+                            ? 'Estoque livre'
+                            : adegaStock.available
+                              ? `Disponível: ${adegaStock.maxProducibleQty} combo${
+                                  adegaStock.maxProducibleQty === 1 ? '' : 's'
+                                }`
+                              : `Sem estoque${
+                                  adegaStock.limitingProductName
+                                    ? ` (${adegaStock.limitingProductName})`
+                                    : ''
+                                }`}
+                        </span>
+                      ) : (
+                        <span className="font-mono tabular-nums truncate">
+                          {xSaladasInCombo > 0
+                            ? `${xSaladasInCombo} X-Salada${
+                                xSaladasInCombo > 1 ? 's' : ''
+                              }`
+                            : 'Sem X-Salada'}
+                          {c.estimatedCost > 0
+                            ? ` · Custo est. ${formatCurrencyBRL(c.estimatedCost)}`
+                            : ''}
+                        </span>
+                      )}
 
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
@@ -2632,44 +2788,82 @@ export function ProductsCombosManager({
         onProdUnitsPerPackageChange={setProdUnitsPerPackage}
       />
 
-      <ComboFormModal
-        open={comboFormOpen}
-        editingCombo={editingCombo}
-        draftComboId={draftComboId}
-        workspaceId={effectiveWorkspaceId}
-        products={products}
-        comboName={comboName}
-        onComboNameChange={setComboName}
-        comboPrice={comboPrice}
-        onComboPriceChange={setComboPrice}
-        comboCost={comboCost}
-        onComboCostChange={setComboCost}
-        comboDescription={comboDescription}
-        onComboDescriptionChange={setComboDescription}
-        comboActive={comboActive}
-        onComboActiveChange={setComboActive}
-        comboImageUrl={comboImageUrl}
-        comboImagePath={comboImagePath}
-        onComboImageChange={({ url, path }) => {
-          setComboImageUrl(url);
-          setComboImagePath(path);
-        }}
-        uploadingImage={uploadingComboImage}
-        onUploadingImageChange={setUploadingComboImage}
-        comboItems={comboItems}
-        selectedProdToAdd={selectedProdToAdd}
-        onSelectedProdToAddChange={setSelectedProdToAdd}
-        onAddProductToCombo={handleAddProductToCombo}
-        onUpdateComboItemQty={handleUpdateComboItemQty}
-        saving={savingCombo}
-        errorMessage={comboModalError}
-        onClose={() => {
-          setComboFormOpen(false);
-          setEditingCombo(null);
-          setComboModalError(null);
-        }}
-        onSubmit={(e) => void handleSaveCombo(e)}
-      />
+      {isAdega ? (
+        <AdegaComboFormModal
+          open={comboFormOpen}
+          editingCombo={editingCombo}
+          draftComboId={draftComboId}
+          workspaceId={effectiveWorkspaceId}
+          products={products}
+          balances={inventoryBalances}
+          packagingConversions={packagingConversions}
+          existingCombos={combos}
+          onClose={() => {
+            setComboFormOpen(false);
+            setEditingCombo(null);
+            setComboModalError(null);
+          }}
+          onSave={async (input, editingComboId) => {
+            const previousSavedPath = editingCombo?.imagePath || '';
+            let savedId = editingComboId || '';
+            if (onSaveAdegaCombo) {
+              savedId = await onSaveAdegaCombo(input, editingComboId);
+            } else if (editingComboId) {
+              await onUpdateCombo(editingComboId, input);
+            } else {
+              savedId = await onCreateCombo(input);
+            }
+            if (previousSavedPath && previousSavedPath !== (input.imagePath || '')) {
+              void deleteTenantMenuImage(effectiveWorkspaceId, previousSavedPath);
+            }
+            showNotice(
+              editingComboId
+                ? 'Combo atualizado (histórico e vendas anteriores preservados).'
+                : 'Combo cadastrado com sucesso.',
+            );
+            return savedId;
+          }}
+        />
+      ) : (
+        <ComboFormModal
+          open={comboFormOpen}
+          editingCombo={editingCombo}
+          draftComboId={draftComboId}
+          workspaceId={effectiveWorkspaceId}
+          products={products}
+          comboName={comboName}
+          onComboNameChange={setComboName}
+          comboPrice={comboPrice}
+          onComboPriceChange={setComboPrice}
+          comboCost={comboCost}
+          onComboCostChange={setComboCost}
+          comboDescription={comboDescription}
+          onComboDescriptionChange={setComboDescription}
+          comboActive={comboActive}
+          onComboActiveChange={setComboActive}
+          comboImageUrl={comboImageUrl}
+          comboImagePath={comboImagePath}
+          onComboImageChange={({ url, path }) => {
+            setComboImageUrl(url);
+            setComboImagePath(path);
+          }}
+          uploadingImage={uploadingComboImage}
+          onUploadingImageChange={setUploadingComboImage}
+          comboItems={comboItems}
+          selectedProdToAdd={selectedProdToAdd}
+          onSelectedProdToAddChange={setSelectedProdToAdd}
+          onAddProductToCombo={handleAddProductToCombo}
+          onUpdateComboItemQty={handleUpdateComboItemQty}
+          saving={savingCombo}
+          errorMessage={comboModalError}
+          onClose={() => {
+            setComboFormOpen(false);
+            setEditingCombo(null);
+            setComboModalError(null);
+          }}
+          onSubmit={(e) => void handleSaveCombo(e)}
+        />
+      )}
 
       <CategoryFormModal
         open={categoryModalOpen}

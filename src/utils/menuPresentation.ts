@@ -2,7 +2,12 @@ import type {
   OnlineOrderCartItem,
   OnlineOrderFulfillment,
   OnlineOrderPaymentMethod,
+  PublicCatalogCombo,
+  PublicCatalogProduct,
 } from '../types/finance';
+import { roundCurrency } from './finance';
+import { roundQty } from './inventory';
+import { formatProductVolumeLabel, normalizeSaleUnit } from './universalProducts';
 
 export const CUSTOMER_PROFILE_STORAGE_KEY = 'mgw_menu_customer_profile_v1';
 
@@ -23,6 +28,26 @@ export function buildCartStorageKey(slug: string): string {
   return `mgw_menu_cart_${clean}`;
 }
 
+export function buildAgeConfirmedStorageKey(slug: string): string {
+  const clean = slug.trim().toLowerCase() || 'default';
+  return `mgw_adega_age_verified_${clean}`;
+}
+
+export function buildCartLineKey(
+  item: Pick<OnlineOrderCartItem, 'kind' | 'id' | 'conversionSource' | 'packagingConversionId'>,
+): string {
+  if (item.kind === 'combo') {
+    return `combo::${item.id}`;
+  }
+  if (item.conversionSource === 'custom' && item.packagingConversionId) {
+    return `product::${item.id}::custom::${item.packagingConversionId}`;
+  }
+  if (item.conversionSource === 'product_package') {
+    return `product::${item.id}::product_package`;
+  }
+  return `product::${item.id}::base`;
+}
+
 export function getStoreMonogram(storeName: string): string {
   const cleaned = storeName.trim();
   if (!cleaned) return 'M';
@@ -31,11 +56,15 @@ export function getStoreMonogram(storeName: string): string {
 }
 
 export function formatComboComposition(
-  items: Array<{ quantity: number; productName: string }>,
+  items: Array<{ quantity: number; productName: string; unitLabel?: string }>,
 ): string {
   return items
     .filter((i) => i.quantity > 0 && i.productName.trim().length > 0)
-    .map((i) => `${i.quantity}x ${i.productName.trim()}`)
+    .map((i) =>
+      i.unitLabel && i.unitLabel !== 'unidade'
+        ? `${i.quantity}x ${i.productName.trim()} (${i.unitLabel})`
+        : `${i.quantity}x ${i.productName.trim()}`,
+    )
     .join(' + ');
 }
 
@@ -56,7 +85,7 @@ function normalizeCompositionText(text: string): string {
 
 export function shouldShowComboComposition(
   description: string,
-  items: Array<{ quantity: number; productName: string }>,
+  items: Array<{ quantity: number; productName: string; unitLabel?: string }>,
 ): boolean {
   const composition = formatComboComposition(items);
   if (!composition) return false;
@@ -84,12 +113,39 @@ export function parseStoredCart(raw: string | null): OnlineOrderCartItem[] {
       const qtyRaw = typeof obj.quantity === 'number' ? Math.floor(obj.quantity) : 0;
       const note = typeof obj.note === 'string' ? obj.note.slice(0, 200) : '';
       if (!kind || !id || qtyRaw <= 0) continue;
-      valid.push({
+
+      const item: OnlineOrderCartItem = {
         kind,
         id,
         quantity: Math.min(99, qtyRaw),
         note,
-      });
+      };
+
+      if (kind === 'product') {
+        if (obj.conversionSource === 'product_package') {
+          item.conversionSource = 'product_package';
+        } else if (
+          obj.conversionSource === 'custom' &&
+          typeof obj.packagingConversionId === 'string' &&
+          obj.packagingConversionId.trim()
+        ) {
+          item.conversionSource = 'custom';
+          item.packagingConversionId = obj.packagingConversionId.trim();
+        }
+        if (Array.isArray(obj.selectedAddons) && obj.selectedAddons.length > 0) {
+          item.selectedAddons = obj.selectedAddons.filter(
+            (a): a is { groupId: string; optionIds: string[] } =>
+              Boolean(
+                a &&
+                  typeof a === 'object' &&
+                  typeof (a as Record<string, unknown>).groupId === 'string' &&
+                  Array.isArray((a as Record<string, unknown>).optionIds),
+              ),
+          );
+        }
+      }
+
+      valid.push(item);
     }
     return valid;
   } catch {
@@ -100,12 +156,30 @@ export function parseStoredCart(raw: string | null): OnlineOrderCartItem[] {
 export function serializeStoredCart(cart: OnlineOrderCartItem[]): string {
   const clean = cart
     .filter((item) => item.id && item.quantity > 0)
-    .map((item) => ({
-      kind: item.kind,
-      id: item.id,
-      quantity: Math.min(99, Math.max(1, Math.floor(item.quantity))),
-      note: (item.note || '').slice(0, 200),
-    }));
+    .map((item) => {
+      const base: OnlineOrderCartItem = {
+        kind: item.kind,
+        id: item.id,
+        quantity: Math.min(99, Math.max(1, Math.floor(item.quantity))),
+        note: (item.note || '').slice(0, 200),
+      };
+      if (item.kind === 'product') {
+        if (item.conversionSource === 'product_package') {
+          base.conversionSource = 'product_package';
+        } else if (
+          item.conversionSource === 'custom' &&
+          typeof item.packagingConversionId === 'string' &&
+          item.packagingConversionId.trim()
+        ) {
+          base.conversionSource = 'custom';
+          base.packagingConversionId = item.packagingConversionId.trim();
+        }
+        if (item.selectedAddons && item.selectedAddons.length > 0) {
+          base.selectedAddons = item.selectedAddons;
+        }
+      }
+      return base;
+    });
   return JSON.stringify(clean);
 }
 
@@ -232,6 +306,7 @@ export function isBeverageCategory(category: string): boolean {
 
 export function groupProductsByCategory<T extends { category: string }>(
   products: T[],
+  categoryOrder?: string[],
 ): Array<{ category: string; isBeverage: boolean; items: T[] }> {
   const map = new Map<string, T[]>();
   for (const product of products) {
@@ -244,8 +319,28 @@ export function groupProductsByCategory<T extends { category: string }>(
     }
   }
 
+  const orderIndex = new Map<string, number>();
+  if (categoryOrder && categoryOrder.length > 0) {
+    categoryOrder.forEach((catName, index) => {
+      const normalized = catName.trim().toLowerCase();
+      if (normalized && !orderIndex.has(normalized)) {
+        orderIndex.set(normalized, index);
+      }
+    });
+  }
+
   return Array.from(map.entries())
     .sort(([a], [b]) => {
+      if (orderIndex.size > 0) {
+        const aIdx = orderIndex.get(a.trim().toLowerCase());
+        const bIdx = orderIndex.get(b.trim().toLowerCase());
+        if (aIdx !== undefined && bIdx !== undefined && aIdx !== bIdx) {
+          return aIdx - bIdx;
+        }
+        if (aIdx !== undefined && bIdx === undefined) return -1;
+        if (aIdx === undefined && bIdx !== undefined) return 1;
+        return a.localeCompare(b, 'pt-BR');
+      }
       const aBev = isBeverageCategory(a);
       const bBev = isBeverageCategory(b);
       if (aBev !== bBev) return aBev ? -1 : 1;
@@ -447,4 +542,256 @@ export function formatCategoryTabLabel(category: string): string {
   if (normalized === 'lanche') return 'Lanches';
   return clean;
 }
+
+export interface PublicProductSaleOption {
+  key: string;
+  conversionSource: 'base' | 'product_package' | 'custom';
+  packagingConversionId: string | null;
+  unitLabel: string;
+  displayLabel: string;
+  factorToBase: number;
+  unitPrice: number;
+}
+
+const PACKAGE_TYPE_TITLE_MAP: Record<string, string> = {
+  pacote: 'Pacote',
+  caixa: 'Caixa',
+  fardo: 'Fardo',
+};
+
+const SALE_UNIT_TITLE_MAP: Record<string, string> = {
+  unidade: 'Unidade',
+  garrafa: 'Garrafa',
+  lata: 'Lata',
+  pacote: 'Pacote',
+  caixa: 'Caixa',
+  fardo: 'Fardo',
+};
+
+export function buildPublicProductSaleOptions(
+  product: Pick<
+    PublicCatalogProduct,
+    'unitPrice' | 'saleUnit' | 'packageType' | 'unitsPerPackage' | 'packagingOptions'
+  >,
+): PublicProductSaleOption[] {
+  const baseUnitLabel = normalizeSaleUnit(product.saleUnit);
+  const basePrice = roundCurrency(Math.max(0, Number(product.unitPrice) || 0));
+  const options: PublicProductSaleOption[] = [
+    {
+      key: 'base',
+      conversionSource: 'base',
+      packagingConversionId: null,
+      unitLabel: baseUnitLabel,
+      displayLabel: SALE_UNIT_TITLE_MAP[baseUnitLabel] || baseUnitLabel,
+      factorToBase: 1,
+      unitPrice: basePrice,
+    },
+  ];
+
+  if (
+    product.packageType &&
+    product.packageType !== 'individual' &&
+    typeof product.unitsPerPackage === 'number' &&
+    Number.isFinite(product.unitsPerPackage) &&
+    product.unitsPerPackage > 1
+  ) {
+    const pkgTitle = PACKAGE_TYPE_TITLE_MAP[product.packageType] || product.packageType;
+    const factor = roundQty(product.unitsPerPackage);
+    const label = `${pkgTitle} c/ ${factor}`;
+    options.push({
+      key: 'product_package',
+      conversionSource: 'product_package',
+      packagingConversionId: null,
+      unitLabel: label,
+      displayLabel: label,
+      factorToBase: factor,
+      unitPrice: roundCurrency(basePrice * factor),
+    });
+  }
+
+  const customOpts = (product.packagingOptions || [])
+    .filter((opt) => opt && opt.active !== false && Number(opt.factorToBase) > 0 && opt.id)
+    .slice()
+    .sort((a, b) => a.factorToBase - b.factorToBase || a.packageLabel.localeCompare(b.packageLabel, 'pt-BR'));
+
+  for (const opt of customOpts) {
+    const factor = roundQty(opt.factorToBase);
+    options.push({
+      key: `custom:${opt.id}`,
+      conversionSource: 'custom',
+      packagingConversionId: opt.id,
+      unitLabel: opt.packageLabel,
+      displayLabel: opt.packageLabel,
+      factorToBase: factor,
+      unitPrice: roundCurrency(basePrice * factor),
+    });
+  }
+
+  return options;
+}
+
+export function formatProductVolumeBadge(
+  product: Pick<PublicCatalogProduct, 'volumeValue' | 'volumeUnit'>,
+): string {
+  return formatProductVolumeLabel(product.volumeValue, product.volumeUnit);
+}
+
+export function matchesAdegaProductSearch(
+  product: PublicCatalogProduct,
+  query: string,
+): boolean {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return true;
+
+  const volumeBadge = formatProductVolumeBadge(product).toLowerCase();
+  const searchable = [
+    product.name,
+    product.category,
+    product.brand || '',
+    product.description || '',
+    volumeBadge,
+    product.saleUnit || '',
+    product.barcode || '',
+  ]
+    .join(' ')
+    .toLowerCase();
+
+  if (searchable.includes(clean)) return true;
+  const queryDigits = clean.replace(/\D/g, '');
+  if (queryDigits.length >= 4 && (product.barcode || '').includes(queryDigits)) {
+    return true;
+  }
+  return false;
+}
+
+export function matchesAdegaComboSearch(
+  combo: PublicCatalogCombo,
+  query: string,
+): boolean {
+  const clean = query.trim().toLowerCase();
+  if (!clean) return true;
+  const itemNames = (combo.items || []).map((i) => i.productName).join(' ');
+  const compNames = (combo.components || [])
+    .map((c) => `${c.productName} ${c.unitLabel}`)
+    .join(' ');
+  return `${combo.name} ${combo.description} ${combo.category || ''} ${itemNames} ${compNames}`
+    .toLowerCase()
+    .includes(clean);
+}
+
+export interface ComboSavingsSummary {
+  standaloneTotal: number;
+  savingsAmount: number;
+  savingsPercent: number;
+}
+
+export function computeComboSavings(
+  combo: PublicCatalogCombo,
+  products: PublicCatalogProduct[],
+): ComboSavingsSummary | null {
+  if (combo.salePrice <= 0) return null;
+  const productById = new Map(products.map((p) => [p.id, p]));
+  let standaloneTotal = 0;
+
+  if (combo.components && combo.components.length > 0) {
+    for (const comp of combo.components) {
+      const prod = productById.get(comp.productId);
+      if (!prod || prod.unitPrice <= 0) return null;
+      const baseQty =
+        typeof comp.baseQuantity === 'number' && comp.baseQuantity > 0
+          ? comp.baseQuantity
+          : comp.quantity * (comp.conversionFactor || 1);
+      if (baseQty <= 0) return null;
+      standaloneTotal += prod.unitPrice * baseQty;
+    }
+  } else if (combo.items && combo.items.length > 0) {
+    for (const item of combo.items) {
+      const prod = productById.get(item.productId);
+      if (!prod || prod.unitPrice <= 0 || item.quantity <= 0) return null;
+      standaloneTotal += prod.unitPrice * item.quantity;
+    }
+  } else {
+    return null;
+  }
+
+  const roundedStandalone = roundCurrency(standaloneTotal);
+  const roundedSale = roundCurrency(combo.salePrice);
+  if (roundedStandalone <= roundedSale) return null;
+
+  const savingsAmount = roundCurrency(roundedStandalone - roundedSale);
+  const savingsPercent = Math.round((savingsAmount / roundedStandalone) * 100);
+  if (savingsAmount <= 0 || savingsPercent <= 0) return null;
+
+  return {
+    standaloneTotal: roundedStandalone,
+    savingsAmount,
+    savingsPercent,
+  };
+}
+
+export interface AdegaProductStockPresentation {
+  tracksStock: boolean;
+  availableQty: number;
+  remainingQty: number;
+  allowNegativeStock: boolean;
+  status: 'available' | 'low' | 'out_of_stock';
+}
+
+export function getAdegaProductStockPresentation(
+  product: Pick<PublicCatalogProduct, 'availableQty' | 'allowNegativeStock'>,
+  pendingBaseDemand = 0,
+): AdegaProductStockPresentation {
+  if (typeof product.availableQty !== 'number' || !Number.isFinite(product.availableQty)) {
+    return {
+      tracksStock: false,
+      availableQty: 0,
+      remainingQty: 0,
+      allowNegativeStock: true,
+      status: 'available',
+    };
+  }
+
+  const availableQty = roundQty(product.availableQty);
+  const allowNegativeStock = Boolean(product.allowNegativeStock);
+  const remainingQty = roundQty(availableQty - Math.max(0, pendingBaseDemand));
+
+  if (allowNegativeStock) {
+    return {
+      tracksStock: true,
+      availableQty,
+      remainingQty,
+      allowNegativeStock: true,
+      status: 'available',
+    };
+  }
+
+  if (availableQty <= 0 || remainingQty <= 0) {
+    return {
+      tracksStock: true,
+      availableQty,
+      remainingQty: Math.max(0, remainingQty),
+      allowNegativeStock: false,
+      status: 'out_of_stock',
+    };
+  }
+
+  if (remainingQty <= 5) {
+    return {
+      tracksStock: true,
+      availableQty,
+      remainingQty,
+      allowNegativeStock: false,
+      status: 'low',
+    };
+  }
+
+  return {
+    tracksStock: true,
+    availableQty,
+    remainingQty,
+    allowNegativeStock: false,
+    status: 'available',
+  };
+}
+
 

@@ -15,6 +15,7 @@ import type {
   SaleMode,
   SaleRecord,
 } from '../types/finance';
+import type { BusinessSegment } from '../types/segments';
 import {
   DEFAULT_SHOP_TIMEZONE,
   formatDateInTimezone,
@@ -22,6 +23,12 @@ import {
   getMonthBounds,
   roundCurrency,
 } from './finance';
+import { formatStockQty, roundQty } from './inventory';
+import {
+  buildCartLineKey,
+  buildPublicProductSaleOptions,
+  type PublicProductSaleOption,
+} from './menuPresentation';
 
 export const ORDER_STATUS_LABELS: Record<OnlineOrderStatus, string> = {
   received: 'Pedido recebido',
@@ -271,6 +278,7 @@ export function getTrackingFlowSteps(
 }
 
 export interface ComputedCartLine {
+  lineKey: string;
   kind: 'product' | 'combo';
   id: string;
   name: string;
@@ -281,6 +289,12 @@ export interface ComputedCartLine {
   note: string;
   selectedAddons: Array<{ groupId: string; groupName: string; options: Array<{ id: string; name: string; price: number }> }>;
   xSaladasPerUnit: number;
+  unitLabel: string;
+  conversionFactor: number;
+  conversionSource: 'base' | 'product_package' | 'custom';
+  packagingConversionId: string | null;
+  baseQuantity: number;
+  stockExceedsAvailable: boolean;
 }
 
 export interface ComputedCartSummary {
@@ -293,6 +307,9 @@ export interface ComputedCartSummary {
   minimumOrderAmount: number;
   belowMinimum: boolean;
   missingForMinimum: number;
+  productDemandById: Record<string, number>;
+  stockErrors: string[];
+  hasStockIssues: boolean;
 }
 
 export function computeCartSummary(
@@ -308,6 +325,9 @@ export function computeCartSummary(
 
   const lines: ComputedCartLine[] = [];
   const missingItems: OnlineOrderCartItem[] = [];
+  const productDemandMap = new Map<string, number>();
+  const lineAffectedProductIds = new Map<string, string[]>();
+  const stockErrors: string[] = [];
   let subtotal = 0;
   let totalItemsCount = 0;
 
@@ -321,6 +341,27 @@ export function computeCartSummary(
         missingItems.push(raw);
         continue;
       }
+
+      const saleOptions = buildPublicProductSaleOptions(prod);
+      let chosenOption: PublicProductSaleOption | undefined;
+      if (raw.conversionSource === 'custom' || raw.packagingConversionId) {
+        chosenOption = saleOptions.find(
+          (o) => o.packagingConversionId === (raw.packagingConversionId ?? null),
+        );
+        if (!chosenOption) {
+          missingItems.push(raw);
+          continue;
+        }
+      } else if (raw.conversionSource === 'product_package') {
+        chosenOption = saleOptions.find((o) => o.conversionSource === 'product_package');
+        if (!chosenOption) {
+          missingItems.push(raw);
+          continue;
+        }
+      } else {
+        chosenOption = saleOptions[0];
+      }
+
       const selected = raw.selectedAddons || [];
       const addonGroups = prod.addonGroups || [];
       let addonUnitTotal = 0;
@@ -331,11 +372,29 @@ export function computeCartSummary(
         addonUnitTotal += options.reduce((sum, option) => sum + option.price, 0);
         return options.length ? [{ groupId: group.id, groupName: group.name, options: options.map((o) => ({ id: o.id, name: o.name, price: o.price })) }] : [];
       });
-      const unitPrice = roundCurrency(prod.unitPrice + addonUnitTotal);
+
+      const factor = roundQty(chosenOption.factorToBase);
+      const baseQuantity = roundQty(qty * factor);
+      const unitPrice = roundCurrency(chosenOption.unitPrice + addonUnitTotal);
       const lineTotal = roundCurrency(unitPrice * qty);
       subtotal = roundCurrency(subtotal + lineTotal);
       totalItemsCount += qty;
+
+      const lineKey = buildCartLineKey({
+        kind: 'product',
+        id: prod.id,
+        conversionSource: chosenOption.conversionSource,
+        packagingConversionId: chosenOption.packagingConversionId,
+      });
+
+      productDemandMap.set(
+        prod.id,
+        roundQty((productDemandMap.get(prod.id) ?? 0) + baseQuantity),
+      );
+      lineAffectedProductIds.set(lineKey, [prod.id]);
+
       lines.push({
+        lineKey,
         kind: 'product',
         id: prod.id,
         name: prod.name,
@@ -346,6 +405,12 @@ export function computeCartSummary(
         selectedAddons: addonSnapshots,
         note: (raw.note || '').trim().slice(0, 200),
         xSaladasPerUnit: prod.countsAsXSalada ? 1 : 0,
+        unitLabel: chosenOption.unitLabel,
+        conversionFactor: factor,
+        conversionSource: chosenOption.conversionSource,
+        packagingConversionId: chosenOption.packagingConversionId,
+        baseQuantity,
+        stockExceedsAvailable: false,
       });
     } else {
       const combo = comboMap.get(raw.id);
@@ -360,7 +425,49 @@ export function computeCartSummary(
         (acc, comp) => (comp.countsAsXSalada ? acc + Math.max(1, comp.quantity) : acc),
         0,
       );
+
+      const lineKey = buildCartLineKey({ kind: 'combo', id: combo.id });
+      const comboProdIds: string[] = [];
+
+      if (combo.components && combo.components.length > 0) {
+        for (const comp of combo.components) {
+          const compBasePerUnit =
+            typeof comp.baseQuantity === 'number' && comp.baseQuantity > 0
+              ? comp.baseQuantity
+              : comp.quantity * (comp.conversionFactor || 1);
+          const compDemand = roundQty(compBasePerUnit * qty);
+          productDemandMap.set(
+            comp.productId,
+            roundQty((productDemandMap.get(comp.productId) ?? 0) + compDemand),
+          );
+          comboProdIds.push(comp.productId);
+        }
+      } else {
+        for (const item of combo.items) {
+          const itemDemand = roundQty(Math.max(1, item.quantity) * qty);
+          productDemandMap.set(
+            item.productId,
+            roundQty((productDemandMap.get(item.productId) ?? 0) + itemDemand),
+          );
+          comboProdIds.push(item.productId);
+        }
+      }
+
+      if (
+        typeof combo.maxAvailableQty === 'number' &&
+        Number.isFinite(combo.maxAvailableQty) &&
+        qty > combo.maxAvailableQty &&
+        (!combo.components || combo.components.length === 0)
+      ) {
+        stockErrors.push(
+          `Quantidade de "${combo.name}" excede o disponível em estoque (máximo: ${combo.maxAvailableQty}).`,
+        );
+      }
+
+      lineAffectedProductIds.set(lineKey, comboProdIds);
+
       lines.push({
+        lineKey,
         kind: 'combo',
         id: combo.id,
         name: combo.name,
@@ -373,8 +480,44 @@ export function computeCartSummary(
         selectedAddons: [],
         note: (raw.note || '').trim().slice(0, 200),
         xSaladasPerUnit: xPerUnit,
+        unitLabel: 'combo',
+        conversionFactor: 1,
+        conversionSource: 'base',
+        packagingConversionId: null,
+        baseQuantity: qty,
+        stockExceedsAvailable: false,
       });
     }
+  }
+
+  const exceededProductIds = new Set<string>();
+  for (const [productId, requiredBaseQty] of productDemandMap.entries()) {
+    const prod = productMap.get(productId);
+    if (!prod || typeof prod.availableQty !== 'number' || !Number.isFinite(prod.availableQty)) {
+      continue;
+    }
+    if (prod.allowNegativeStock) continue;
+    const availableQty = roundQty(prod.availableQty);
+    if (requiredBaseQty > availableQty) {
+      exceededProductIds.add(productId);
+      stockErrors.push(
+        `Estoque insuficiente para "${prod.name}" (disponível: ${formatStockQty(availableQty, prod.saleUnit || 'un')}, solicitado: ${formatStockQty(requiredBaseQty, prod.saleUnit || 'un')}).`,
+      );
+    }
+  }
+
+  if (exceededProductIds.size > 0) {
+    for (const line of lines) {
+      const pids = lineAffectedProductIds.get(line.lineKey) || [];
+      if (pids.some((pid) => exceededProductIds.has(pid))) {
+        line.stockExceedsAvailable = true;
+      }
+    }
+  }
+
+  const productDemandById: Record<string, number> = {};
+  for (const [productId, demand] of productDemandMap.entries()) {
+    productDemandById[productId] = demand;
   }
 
   const effectiveDeliveryFee = coverageResolution
@@ -405,6 +548,9 @@ export function computeCartSummary(
     minimumOrderAmount,
     belowMinimum,
     missingForMinimum,
+    productDemandById,
+    stockErrors: Array.from(new Set(stockErrors)),
+    hasStockIssues: stockErrors.length > 0,
   };
 }
 
@@ -413,12 +559,19 @@ export function validateCheckoutPayload(
   cartSummary: ComputedCartSummary,
   menuSettings: DigitalMenuSettingsInput,
   coverageResolution?: DeliveryCoverageResolution | null,
+  options?: { businessSegment?: BusinessSegment },
 ): { valid: boolean; error?: string } {
+  const isAdega = options?.businessSegment === 'adega';
   if (!menuSettings.isActive) {
     return { valid: false, error: 'O cardápio digital está desativado no momento.' };
   }
   if (!menuSettings.isOpen) {
-    return { valid: false, error: 'A lanchonete está fechada no momento para novos pedidos.' };
+    return {
+      valid: false,
+      error: isAdega
+        ? 'O estabelecimento está fechado no momento para novos pedidos.'
+        : 'A lanchonete está fechada no momento para novos pedidos.',
+    };
   }
   if (
     payload.fulfillmentType === 'delivery' &&
@@ -436,6 +589,19 @@ export function validateCheckoutPayload(
     return {
       valid: false,
       error: 'Um ou mais itens do seu carrinho ficaram indisponíveis. Revise seu pedido.',
+    };
+  }
+  if (cartSummary.hasStockIssues && cartSummary.stockErrors.length > 0) {
+    return {
+      valid: false,
+      error: cartSummary.stockErrors[0],
+    };
+  }
+  if (isAdega && payload.ageConfirmed !== true) {
+    return {
+      valid: false,
+      error:
+        'Venda proibida a menores de 18 anos. Confirme ter 18 anos ou mais para concluir o pedido.',
     };
   }
   if (cartSummary.lines.length === 0 || cartSummary.subtotal <= 0) {

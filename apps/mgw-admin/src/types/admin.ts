@@ -29,37 +29,77 @@ export interface MonthlySeriesPoint {
   month_key: string;
   label: string;
   new_tenants: number;
+  new_lanchonete?: number;
+  new_adega?: number;
   new_paid: number;
+  cancellations_count?: number;
   sales_count: number;
+  subscription_revenue_cents?: number;
+  revenue_lanchonete_cents?: number;
+  revenue_adega_cents?: number;
+}
+
+export interface SegmentOverviewBreakdownItem {
+  segment: string;
+  totalTenants: number;
+  activeTenants: number;
+  suspendedTenants: number;
+  archivedTenants: number;
+  trialActive: number;
+  paidActive: number;
+  expiredSubscriptions: number;
+  cancelledSubscriptions: number;
+  exemptTenants: number;
+  newTenantsMonth: number;
+  newTenantsPrevMonth: number;
+  newTenants30d: number;
+  mrrCents: number;
+  approvedMonthCents: number;
+  approvedTotalCents: number;
 }
 
 export interface RecentTenantItem {
   id: string;
   slug: string;
   name: string;
+  business_segment?: string | null;
   status: string;
   is_founder: boolean;
   billing_exempt: boolean;
   onboarding_completed: boolean;
   created_at: string;
+  owner_email?: string | null;
+  owner_name?: string | null;
   subscription_status: string | null;
   plan_code: string | null;
+  plan_amount_cents?: number | null;
+  trial_starts_at?: string | null;
   trial_ends_at: string | null;
+  current_period_end?: string | null;
 }
 
 export interface PlatformOverview {
+  appliedSegment?: string;
   totalClients: number;
   totalTenants: number;
+  lanchoneteTenants?: number;
+  adegaTenants?: number;
   activeTenants: number;
   suspendedTenants: number;
   founderTenants: number;
+  newTenants7d?: number;
+  newTenants30d?: number;
+  newTenantsMonth?: number;
   trialActive: number;
   paidActive: number;
   pastDue: number;
   cancelledOrExpired: number;
+  expiredSubscriptions?: number;
+  cancelledSubscriptions?: number;
   retentionActive: number;
   mrrCents: number;
   approvedPaymentsCents: number;
+  approvedMonthCents?: number;
   pendingPaymentsCount: number;
   failedPaymentsCount: number;
   openTicketsCount: number;
@@ -68,6 +108,7 @@ export interface PlatformOverview {
   onlineOrdersCount30d: number;
   monthlySeries: MonthlySeriesPoint[];
   recentTenants: RecentTenantItem[];
+  segmentBreakdown?: SegmentOverviewBreakdownItem[];
 }
 
 export interface ClientMembershipSummary {
@@ -76,6 +117,7 @@ export interface ClientMembershipSummary {
   tenantName: string;
   tenantSlug: string;
   tenantStatus: string;
+  businessSegment?: string | null;
   role: string;
   memberActive: boolean;
   isFounder: boolean;
@@ -100,6 +142,9 @@ export interface EstablishmentRecord {
   id: string;
   slug: string;
   name: string;
+  business_segment?: string | null;
+  segment_locked?: boolean;
+  segment_lock_reason?: string | null;
   status: 'active' | 'suspended' | 'archived';
   is_founder_account: boolean;
   billing_exempt: boolean;
@@ -107,22 +152,35 @@ export interface EstablishmentRecord {
   created_at: string;
   updated_at: string;
   owner_email: string | null;
+  owner_name?: string | null;
   timezone: string | null;
   plan_code: string | null;
   plan_amount_cents: number | null;
   subscription_status: string | null;
+  mp_preapproval_id?: string | null;
+  mp_payer_email?: string | null;
+  trial_starts_at?: string | null;
   trial_ends_at: string | null;
+  subscription_started_at?: string | null;
   current_period_end: string | null;
+  next_renewal_at?: string | null;
   grace_until: string | null;
   retention_status: string | null;
   retention_ends_at: string | null;
+  cancelled_at?: string | null;
+  ended_at?: string | null;
   digital_menu_active: boolean;
   digital_menu_slug: string | null;
   active_members_count: number;
   products_count: number;
+  combos_count?: number;
   sales_count: number;
   online_orders_count: number;
+  inventory_items_count?: number;
+  inventory_movements_count?: number;
   last_sale_at: string | null;
+  last_order_at?: string | null;
+  last_inventory_movement_at?: string | null;
 }
 
 export interface PlanRecord {
@@ -142,18 +200,23 @@ export interface AdminSubscriptionRecord {
   tenant_id: string;
   tenant_name: string;
   tenant_slug: string;
+  business_segment?: string | null;
   tenant_status: string;
   is_founder_account: boolean;
   billing_exempt: boolean;
+  owner_email?: string | null;
+  owner_name?: string | null;
   plan_code: string;
   plan_amount_cents: number;
   currency: string;
   status: string;
   mp_preapproval_id: string | null;
   mp_payer_email: string | null;
+  trial_starts_at?: string | null;
   trial_ends_at: string | null;
   current_period_start: string | null;
   current_period_end: string | null;
+  next_renewal_at?: string | null;
   grace_until: string | null;
   ended_at: string | null;
   retention_status: string;
@@ -163,7 +226,16 @@ export interface AdminSubscriptionRecord {
   updated_at: string;
 }
 
+export interface FinanceSegmentSummaryItem {
+  segment: string;
+  mrrCents: number;
+  payingTenants: number;
+  approvedMonthCents: number;
+  approvedTotalCents: number;
+}
+
 export interface FinanceSummary {
+  appliedSegment?: string;
   mrrCents: number;
   arrCents: number;
   approvedMonthCents: number;
@@ -173,6 +245,7 @@ export interface FinanceSummary {
   payingTenants: number;
   trialTenants: number;
   exemptTenants: number;
+  bySegment?: FinanceSegmentSummaryItem[];
 }
 
 export interface PlatformPaymentRecord {
@@ -180,6 +253,7 @@ export interface PlatformPaymentRecord {
   tenant_id: string;
   tenant_name: string;
   tenant_slug: string;
+  business_segment?: string | null;
   provider: string;
   mp_payment_id: string | null;
   mp_preapproval_id: string | null;
@@ -293,18 +367,25 @@ export interface EstablishmentDetailResponse {
   recentPayments: Array<{
     id: string;
     provider: string;
+    mp_payment_id?: string | null;
     amount_cents: number;
     status: string;
     payment_method: string;
     payer_email: string;
+    failure_reason?: string;
     paid_at: string | null;
+    due_at?: string | null;
     created_at: string;
   }>;
   recentAuditLogs: Array<{
     id: string;
     admin_email: string;
+    admin_role?: string;
     action: string;
+    target_type?: string;
     reason: string;
+    before_data?: Record<string, unknown> | null;
+    after_data?: Record<string, unknown> | null;
     created_at: string;
   }>;
 }

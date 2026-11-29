@@ -5,6 +5,8 @@ import type {
   ComboRecord,
   DigitalMenuSettings,
   DigitalMenuSettingsInput,
+  InventoryBalanceRecord,
+  InventoryPackagingConversionRecord,
   ProductInput,
   ProductRecord,
   ShopSettings,
@@ -30,6 +32,9 @@ interface SettingsViewProps {
   onUpdateProduct: (productId: string, input: ProductInput) => Promise<void>;
   onCreateCombo: (input: ComboInput) => Promise<string>;
   onUpdateCombo: (comboId: string, input: ComboInput) => Promise<void>;
+  onSaveAdegaCombo?: (input: ComboInput, editingComboId?: string) => Promise<string>;
+  inventoryBalances?: InventoryBalanceRecord[];
+  packagingConversions?: InventoryPackagingConversionRecord[];
   onSeedCatalog: () => Promise<void>;
   onPreviewPublicMenu?: (slug: string) => void;
   onOpenDeliveryRegions?: () => void;
@@ -67,6 +72,9 @@ export function SettingsView({
   onUpdateProduct,
   onCreateCombo,
   onUpdateCombo,
+  onSaveAdegaCombo,
+  inventoryBalances,
+  packagingConversions,
   onSeedCatalog,
   onPreviewPublicMenu,
   onOpenDeliveryRegions,
@@ -468,10 +476,13 @@ export function SettingsView({
           products={products}
           combos={combos}
           defaultXSaladaPrice={settings.xSaladaPrice}
+          inventoryBalances={inventoryBalances}
+          packagingConversions={packagingConversions}
           onCreateProduct={onCreateProduct}
           onUpdateProduct={onUpdateProduct}
           onCreateCombo={onCreateCombo}
           onUpdateCombo={onUpdateCombo}
+          onSaveAdegaCombo={onSaveAdegaCombo}
           onSeedCatalog={onSeedCatalog}
         />
       )}

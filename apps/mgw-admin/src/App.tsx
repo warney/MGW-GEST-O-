@@ -30,9 +30,11 @@ export function App() {
   const [unauthorizedNotice, setUnauthorizedNotice] = useState<string | null>(null);
   const [activeModule, setActiveModule] = useState<AdminModuleId>('dashboard');
   const [focusedTenantId, setFocusedTenantId] = useState<string | null>(null);
+  const [focusedSegmentFilter, setFocusedSegmentFilter] = useState<string | null>(null);
   const [focusedTicketTenantId, setFocusedTicketTenantId] = useState<string | null>(null);
   const [mfaModalOpen, setMfaModalOpen] = useState(false);
 
+  const [dashboardSegmentFilter, setDashboardSegmentFilter] = useState<string>('all');
   const [overview, setOverview] = useState<PlatformOverview | null>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
   const [overviewError, setOverviewError] = useState<unknown>(null);
@@ -86,14 +88,14 @@ export function App() {
     setOverviewLoading(true);
     setOverviewError(null);
     try {
-      const data = await fetchPlatformOverview();
+      const data = await fetchPlatformOverview(dashboardSegmentFilter);
       setOverview(data);
     } catch (err) {
       setOverviewError(err);
     } finally {
       setOverviewLoading(false);
     }
-  }, [profile]);
+  }, [profile, dashboardSegmentFilter]);
 
   useEffect(() => {
     void loadSessionAndProfile();
@@ -124,6 +126,7 @@ export function App() {
     if (!profile || !canAccessModule(profile.role, moduleId)) return;
     if (moduleId !== 'establishments') {
       setFocusedTenantId(null);
+      setFocusedSegmentFilter(null);
     }
     if (moduleId !== 'support') {
       setFocusedTicketTenantId(null);
@@ -134,6 +137,13 @@ export function App() {
   const handleInspectEstablishment = (tenantId: string) => {
     if (!profile || !canAccessModule(profile.role, 'establishments')) return;
     setFocusedTenantId(tenantId);
+    setActiveModule('establishments');
+  };
+
+  const handleOpenEstablishmentsBySegment = (segmentId: string) => {
+    if (!profile || !canAccessModule(profile.role, 'establishments')) return;
+    setFocusedTenantId(null);
+    setFocusedSegmentFilter(segmentId);
     setActiveModule('establishments');
   };
 
@@ -192,6 +202,9 @@ export function App() {
             data={overview}
             loading={overviewLoading}
             error={overviewError}
+            segmentFilter={dashboardSegmentFilter}
+            onSegmentFilterChange={setDashboardSegmentFilter}
+            onOpenEstablishmentsBySegment={handleOpenEstablishmentsBySegment}
             onNavigate={handleSelectModule}
             onInspectEstablishment={handleInspectEstablishment}
             onRetry={loadOverview}
@@ -216,6 +229,8 @@ export function App() {
             refreshTrigger={refreshTrigger}
             focusedTenantId={focusedTenantId}
             onFocusedTenantConsumed={() => setFocusedTenantId(null)}
+            focusedSegmentFilter={focusedSegmentFilter}
+            onFocusedSegmentConsumed={() => setFocusedSegmentFilter(null)}
             onNavigate={handleSelectModule}
             onOpenTicketForTenant={handleOpenTicketForTenant}
           />

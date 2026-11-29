@@ -841,6 +841,19 @@ export function PublicOrderTrackingView({
                     <p className="text-sm sm:text-[15px] font-extrabold text-white leading-snug">
                       {item.itemName}
                     </p>
+                    {item.itemKind === 'product' &&
+                      item.unitLabel &&
+                      ((item.conversionFactor ?? 1) > 1 ||
+                        (item.unitLabel !== 'unidade' && item.unitLabel !== 'combo')) && (
+                        <p className="text-xs text-[#D1D5DB]">
+                          {item.unitLabel}
+                          {item.conversionFactor &&
+                          item.conversionFactor > 1 &&
+                          item.baseQuantity
+                            ? ` · ${item.baseQuantity} un no total`
+                            : ''}
+                        </p>
+                      )}
                     {item.selectedAddons?.map((group) => (
                       <p key={group.groupId} className="text-xs text-[#D1D5DB]">
                         <span className="text-[#F5B900]">{group.groupName}:</span>{' '}

@@ -143,9 +143,23 @@ export function getSaleCombosCount(sale: SaleRecord): number {
   return 0;
 }
 
+export function isSaleCountedInTotals(sale: Pick<SaleRecord, 'status'>): boolean {
+  return !sale.status || sale.status === 'completed';
+}
+
 export function formatSaleItemsSummary(sale: SaleRecord): string {
   if (sale.items && sale.items.length > 0) {
-    return sale.items.map((item) => `${item.quantity}x ${item.name}`).join(', ');
+    return sale.items
+      .map((item) => {
+        const unitSuffix =
+          item.kind === 'product' &&
+          item.unitLabel &&
+          ((item.conversionFactor ?? 1) > 1 || item.unitLabel !== 'unidade')
+            ? ` (${item.unitLabel})`
+            : '';
+        return `${item.quantity}x ${item.name}${unitSuffix}`;
+      })
+      .join(', ');
   }
   return `${sale.quantity} X-Salada${sale.quantity > 1 ? 's' : ''}`;
 }
@@ -176,6 +190,7 @@ export function computeReportChannelBreakdown(
   let onlineDeliveryFees = 0;
 
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     const xCount = getSaleXSaladaCount(s);
     if (getSaleOrigin(s) === 'online') {
       onlineRevenue = roundCurrency(onlineRevenue + s.totalAmount);
@@ -393,6 +408,7 @@ export function computeDashboardMetrics(
   let monthSalesCount = 0;
 
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     const xCount = getSaleXSaladaCount(s);
     const cCount = getSaleCombosCount(s);
     if (s.date === referenceDate) {
@@ -471,7 +487,8 @@ export function computeFinancialControl(
   let creditReceived = 0;
   let otherReceived = 0;
 
-  for (const s of sales) {
+  const activeSales = sales.filter(isSaleCountedInTotals);
+  for (const s of activeSales) {
     totalRevenue += s.totalAmount;
     switch (normalizePaymentMethod(s.paymentMethod)) {
       case 'Dinheiro':
@@ -515,7 +532,7 @@ export function computeFinancialControl(
     creditReceived,
     cardReceived: roundCurrency(debitReceived + creditReceived),
     otherReceived,
-    salesCount: sales.length,
+    salesCount: activeSales.length,
     expensesCount: expenses.length,
   };
 }
@@ -552,6 +569,7 @@ export function buildLast7DaysSeries(
   }
 
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     const entry = map.get(s.date);
     if (entry) {
       entry.revenue = roundCurrency(entry.revenue + s.totalAmount);
@@ -601,6 +619,7 @@ export function buildMonthlyProfitEvolution(
   }
 
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     const monthKey = s.date.slice(0, 7);
     const entry = map.get(monthKey);
     if (entry) {
@@ -647,6 +666,7 @@ export function buildPeriodChartSeries(
       });
     }
     for (const s of sales) {
+      if (!isSaleCountedInTotals(s)) continue;
       const entry = map.get(s.date);
       if (entry) {
         entry.revenue = roundCurrency(entry.revenue + s.totalAmount);
@@ -688,6 +708,7 @@ export function buildPeriodChartSeries(
       let exp = 0;
       let qty = 0;
       for (const s of sales) {
+        if (!isSaleCountedInTotals(s)) continue;
         if (s.date >= w.start && s.date <= w.end) {
           revenue += s.totalAmount;
           qty += getSaleXSaladaCount(s);
@@ -903,6 +924,7 @@ export interface PaymentMethodStat {
 export function computeTopCombos(sales: SaleRecord[]): TopComboStat[] {
   const map = new Map<string, TopComboStat>();
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     if (!s.items || s.items.length === 0) continue;
     for (const item of s.items) {
       if (item.kind !== 'combo') continue;
@@ -932,6 +954,7 @@ export function computeTopCombos(sales: SaleRecord[]): TopComboStat[] {
 export function computeTopProducts(sales: SaleRecord[]): TopProductStat[] {
   const map = new Map<string, TopProductStat>();
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     if (!s.items || s.items.length === 0) {
       const key = 'legacy-xsalada';
       const cur = map.get(key) ?? {
@@ -997,6 +1020,7 @@ export function computePaymentMethodBreakdown(
   let totalAmount = 0;
 
   for (const s of sales) {
+    if (!isSaleCountedInTotals(s)) continue;
     const method = normalizePaymentMethod(s.paymentMethod);
     const cur = map.get(method) ?? { ordersCount: 0, amount: 0 };
     cur.ordersCount += 1;
@@ -1059,7 +1083,7 @@ export function computeReportSummary(
   const range = getReportDateRange(preset, referenceDate, customStart, customEnd);
 
   const filteredSales = sales
-    .filter((s) => s.date >= range.start && s.date <= range.end)
+    .filter((s) => isSaleCountedInTotals(s) && s.date >= range.start && s.date <= range.end)
     .sort((a, b) => (b.date !== a.date ? b.date.localeCompare(a.date) : b.createdAtMs - a.createdAtMs));
 
   const filteredExpenses = expenses
@@ -1102,7 +1126,10 @@ export function computeReportSummary(
 
   // Previous period comparison
   const prevSales = sales.filter(
-    (s) => s.date >= range.prevStart && s.date <= range.prevEnd,
+    (s) =>
+      isSaleCountedInTotals(s) &&
+      s.date >= range.prevStart &&
+      s.date <= range.prevEnd,
   );
   const prevExpensesList = expenses.filter(
     (e) => e.date >= range.prevStart && e.date <= range.prevEnd,
@@ -1171,6 +1198,7 @@ export function isLikelyDuplicateSale(
   const normalizedNote = candidate.note.trim().toLowerCase();
   const normalizedCustomerName = (candidate.customerName || '').trim().toLowerCase();
   return existingSales.some((s) => {
+    if (!isSaleCountedInTotals(s)) return false;
     if (Math.abs(nowMs - s.createdAtMs) > windowMs) return false;
     if (s.date !== candidate.date) return false;
     if (Math.abs(s.totalAmount - total) >= 0.01) return false;

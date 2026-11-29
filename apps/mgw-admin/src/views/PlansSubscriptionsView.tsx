@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { ReasonConfirmModal } from '../components/ReasonConfirmModal';
+import { SegmentIndicator } from '../components/SegmentIndicator';
 import { StatusIndicator } from '../components/StatusIndicator';
 import {
   fetchPlansAndSubscriptions,
@@ -19,6 +20,7 @@ import {
   manageSubscriptionExpiry,
   updatePlan,
 } from '../services/adminApi';
+import { resolveNextRenewalAt } from '../services/directoryFilters';
 import { exportSubscriptionsToExcel } from '../services/exportReports';
 import {
   canManageSubscriptions,
@@ -26,6 +28,7 @@ import {
   formatCurrencyCents,
   formatDateBr,
 } from '../services/rbac';
+import { getRegisteredSegmentDescriptors } from '../services/segmentRegistry';
 import type { AdminSubscriptionRecord, PlanRecord, PlatformRole } from '../types/admin';
 
 interface PlansSubscriptionsViewProps {
@@ -46,6 +49,7 @@ export function PlansSubscriptionsView({
   const [plans, setPlans] = useState<PlanRecord[]>([]);
   const [subscriptions, setSubscriptions] = useState<AdminSubscriptionRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState('all');
+  const [segmentFilter, setSegmentFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +95,7 @@ export function PlansSubscriptionsView({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchPlansAndSubscriptions(statusFilter, search);
+      const res = await fetchPlansAndSubscriptions(statusFilter, search, segmentFilter);
       setPlans(res.plans);
       setSubscriptions(res.subscriptions);
     } catch (err) {
@@ -103,7 +107,7 @@ export function PlansSubscriptionsView({
 
   useEffect(() => {
     void loadData();
-  }, [refreshTrigger, statusFilter]);
+  }, [refreshTrigger, statusFilter, segmentFilter]);
 
   const canEditPlans = canMutateTenantsOrPlans(role);
   const canEditSubs = canManageSubscriptions(role);
@@ -222,6 +226,22 @@ export function PlansSubscriptionsView({
 
           <div className="flex flex-wrap items-center gap-2">
             <select
+              value={segmentFilter}
+              onChange={(e) => setSegmentFilter(e.target.value)}
+              aria-label="Filtrar assinaturas por segmento"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
+            >
+              <option value="all">Todos segmentos</option>
+              {getRegisteredSegmentDescriptors(
+                subscriptions.map((s) => s.business_segment),
+              ).map((seg) => (
+                <option key={seg.id} value={seg.id}>
+                  {seg.label}
+                </option>
+              ))}
+            </select>
+
+            <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/30"
@@ -314,15 +334,23 @@ export function PlansSubscriptionsView({
               <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Estabelecimento</th>
+                  <th className="px-4 py-2.5 font-medium">Segmento</th>
                   <th className="px-4 py-2.5 font-medium">Plano</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
-                  <th className="px-4 py-2.5 font-medium">Trial / Vigência</th>
+                  <th className="px-4 py-2.5 font-medium">Trial / Vigência / Renovação</th>
                   <th className="px-4 py-2.5 font-medium">Retenção</th>
                   {canEditSubs && <th className="px-4 py-2.5 font-medium text-right">Ações</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {subscriptions.map((sub) => (
+                {subscriptions.map((sub) => {
+                  const nextRenewal = resolveNextRenewalAt({
+                    subscription_status: sub.status,
+                    billing_exempt: sub.billing_exempt,
+                    current_period_end: sub.current_period_end,
+                    next_renewal_at: sub.next_renewal_at,
+                  });
+                  return (
                   <tr key={sub.id} className="hover:bg-slate-50 transition-colors">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-1.5">
@@ -344,7 +372,13 @@ export function PlansSubscriptionsView({
                           </span>
                         )}
                       </div>
-                      <p className="font-mono text-[11px] text-slate-500">{sub.tenant_slug}</p>
+                      <p className="font-mono text-[11px] text-slate-500">
+                        {sub.tenant_slug}
+                        {sub.owner_email ? ` · ${sub.owner_email}` : ''}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3">
+                      <SegmentIndicator segment={sub.business_segment} />
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-700 tabular-nums">
                       {sub.plan_code} · {formatCurrencyCents(sub.plan_amount_cents)}
@@ -353,9 +387,18 @@ export function PlansSubscriptionsView({
                       <StatusIndicator status={sub.status} />
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-600 tabular-nums">
-                      {sub.status === 'trialing'
-                        ? `Trial até ${formatDateBr(sub.trial_ends_at)}`
-                        : `Fim ${formatDateBr(sub.current_period_end)}`}
+                      {sub.status === 'trialing' ? (
+                        <div>
+                          Trial: {formatDateBr(sub.trial_starts_at || sub.current_period_start)} →{' '}
+                          {formatDateBr(sub.trial_ends_at)}
+                        </div>
+                      ) : nextRenewal ? (
+                        <div className="text-emerald-700">
+                          Renova: {formatDateBr(nextRenewal)}
+                        </div>
+                      ) : (
+                        <div>Fim {formatDateBr(sub.current_period_end)}</div>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono text-slate-600 tabular-nums">
                       {sub.retention_status === 'active_retention'
@@ -503,7 +546,8 @@ export function PlansSubscriptionsView({
                       </td>
                     )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
