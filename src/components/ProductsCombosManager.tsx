@@ -615,8 +615,13 @@ export function ProductsCombosManager({
         : legacyOverrides;
     }
 
-    const isCigaretteProduct = isAdega && prodCategory.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').trim().toLowerCase() === 'cigarros';
+    const isCigaretteProduct = isAdega && prodCategory.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase() === 'cigarros';
     const parsedCigarettePackagePrice = Number(String(cigarettePackagePrice).replace(',', '.'));
+    const parsedCigaretteUnitPrice = Number(String(prodPrice).replace(',', '.'));
+    if (isCigaretteProduct && (!Number.isFinite(parsedCigaretteUnitPrice) || parsedCigaretteUnitPrice <= 0)) {
+      setProductModalError('Informe o preço de venda por cigarro.');
+      return;
+    }
     const parsedCigaretteUnits = Number(cigaretteUnitsPerPackage);
     if (isCigaretteProduct && (!Number.isFinite(parsedCigarettePackagePrice) || parsedCigarettePackagePrice <= 0)) {
       setProductModalError('Informe o preço de venda da carteira.');
