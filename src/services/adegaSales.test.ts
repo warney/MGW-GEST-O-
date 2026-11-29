@@ -264,6 +264,17 @@ test('Cigarros: carteira usa preço independente e mantém conversão de estoque
   assert.equal(options.find((option) => option.source === 'base')?.unitSalePrice, 2);
   assert.equal(options.find((option) => option.source === 'custom')?.unitSalePrice, 18);
   assert.equal(options.find((option) => option.source === 'custom')?.factorToBase, 20);
+  const plan = calculateAdegaCartPlan({
+    lines: [{
+      lineKey: 'cigarette-line', kind: 'product', refId: product.id, quantity: 1,
+      conversionSource: 'custom', packagingConversionId: conversion.id,
+    }],
+    products: [product], combos: [], balances: [], packagingConversions: [conversion],
+  });
+  assert.equal(plan.valid, true);
+  assert.equal(plan.resolvedLines[0].unitPrice, 18);
+  assert.equal(plan.resolvedLines[0].baseQuantity, 20);
+  assert.equal(plan.subtotalAmount, 18);
 });
 
 test('Cigarros: não oferece carteira sem preço independente configurado', () => {
