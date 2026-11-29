@@ -540,6 +540,11 @@ export function PublicMenuView({
     return options[0];
   }
 
+  function getSaleOptionDisplayLabel(option: PublicProductSaleOption): string {
+    if (!isAdega) return option.displayLabel;
+    return option.displayLabel.replace(/\\bpacote\\b/gi, 'Carteira');
+  }
+
   function runWithAgeGate(action: () => void) {
     if (!isAdega || ageConfirmed) {
       action();
@@ -3096,7 +3101,7 @@ export function PublicMenuView({
                                           : 'bg-[#0B0D11] border-[#262C3A] text-[#D1D5DB] hover:border-[#374151]'
                                       }`}
                                     >
-                                      {opt.displayLabel}
+                                      {getSaleOptionDisplayLabel(opt)}
                                     </button>
                                   );
                                 })}
@@ -3116,7 +3121,7 @@ export function PublicMenuView({
                               </span>
                               {isAdega && selectedOption && selectedOption.factorToBase > 1 && (
                                 <span className="text-[10px] text-[#9CA3AF]">
-                                  {selectedOption.displayLabel}
+                                  {getSaleOptionDisplayLabel(selectedOption)}
                                 </span>
                               )}
                             </div>
@@ -3461,7 +3466,7 @@ export function PublicMenuView({
                             }`}
                           >
                             <span className="font-semibold">
-                              {opt.displayLabel}
+                              {getSaleOptionDisplayLabel(opt)}
                               {opt.factorToBase > 1
                                 ? ` (${opt.factorToBase} un.)`
                                 : ''}
