@@ -205,7 +205,7 @@ language plpgsql
 stable
 security definer
 set search_path = pg_catalog, public, auth
-as $
+as $$
 declare
   v_request public.tenant_deletion_requests%rowtype;
 begin
