@@ -202,8 +202,8 @@ export function AdegaDashboardView({
     bundle.range.prevStart,
     bundle.range.prevEnd,
     bundle.range.today,
-    sales.length,
-    expenses.length,
+    sales,
+    expenses,
   ]);
 
   const onlineStats = useMemo(
