@@ -776,3 +776,16 @@ export async function cancelTenantDeletion(requestId:string, reason:string):Prom
 export async function purgeTenantAfterRetention(requestId:string, confirmation:string, reason:string):Promise<{ok:boolean;requestId:string;deletedTables:Record<string,number>}> {
   return callRpc('admin_purge_tenant_after_retention',{p_request_id:requestId,p_confirmation:confirmation,p_reason:reason});
 }
+
+export interface TenantDeletionRequestRecord {
+  id:string;
+  status:'retention'|'cancelled'|'purged';
+  reason:string;
+  requestedAt:string;
+  retentionUntil:string;
+  cancelledAt:string|null;
+  purgedAt:string|null;
+}
+export async function fetchTenantDeletionRequest(tenantId:string):Promise<TenantDeletionRequestRecord|null> {
+  return callRpc('admin_get_tenant_deletion_request',{p_tenant_id:tenantId});
+}
