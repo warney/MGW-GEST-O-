@@ -256,7 +256,7 @@ export function ProductsCombosManager({
 
   // Unified delete confirmation state
   const [confirmDelete, setConfirmDelete] = useState<{
-    kind: 'category' | 'addon_group' | 'addon_option';
+    kind: 'category' | 'addon_group' | 'addon_option' | 'product' | 'combo';
     title: string;
     description: string;
     confirmLabel: string;
@@ -1331,7 +1331,16 @@ export function ProductsCombosManager({
     setDeletingEntity(true);
     try {
       const supabase = getSupabaseClient();
-      if (confirmDelete.kind === 'category') {
+      if (confirmDelete.kind === 'product' || confirmDelete.kind === 'combo') {
+        const { data, error } = await supabase.rpc('tenant_delete_catalog_item', {
+          p_tenant_id: workspaceId,
+          p_item_type: confirmDelete.kind,
+          p_item_id: confirmDelete.id,
+        });
+        if (error) throw error;
+        const action = data?.action === 'archived' ? 'arquivado para preservar o histórico' : 'excluído';
+        showNotice(`${confirmDelete.kind === 'product' ? 'Produto' : 'Combo'} "${confirmDelete.name || ''}" ${action}.`);
+      } else if (confirmDelete.kind === 'category') {
         const { error } = await supabase
           .from('product_categories')
           .delete()
@@ -1869,6 +1878,15 @@ export function ProductsCombosManager({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
+                            onClick={() => setConfirmDelete({ kind: 'product', id: p.id, name: p.name, title: `Remover ${p.name}?`, description: 'Se houver vendas, estoque, compras ou vínculo com combos, o produto será desativado para preservar o histórico.', confirmLabel: 'Remover produto' })}
+                            aria-label={`Excluir produto ${p.name}`}
+                            title="Excluir produto"
+                            className="w-8 h-[34px] rounded-lg border border-[#FECACA] bg-white text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openEditProduct(p)}
                             aria-label={`Editar produto ${p.name}`}
                             className="min-h-[34px] px-2.5 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] text-xs font-semibold text-[#172033] inline-flex items-center gap-1 cursor-pointer transition-colors"
@@ -2212,6 +2230,15 @@ export function ProductsCombosManager({
                       )}
 
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete({ kind: 'combo', id: c.id, name: c.name, title: `Remover ${c.name}?`, description: 'Se o combo possuir histórico de consumo ou movimentação, será desativado para preservar os registros anteriores.', confirmLabel: 'Remover combo' })}
+                          aria-label={`Excluir combo ${c.name}`}
+                          title="Excluir combo"
+                          className="w-8 h-[34px] rounded-lg border border-[#FECACA] bg-white text-[#DC2626] hover:bg-[#FEF2F2] flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => openEditCombo(c)}
