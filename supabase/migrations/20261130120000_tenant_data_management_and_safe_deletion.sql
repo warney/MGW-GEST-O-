@@ -3,7 +3,7 @@
 
 create table if not exists public.tenant_data_reset_logs (
   id uuid primary key default gen_random_uuid(),
-  tenant_id uuid not null references public.tenants(id) on delete cascade,
+  tenant_id uuid references public.tenants(id) on delete set null,
   actor_user_id uuid not null,
   actor_email text,
   deleted_tables jsonb not null default '{}'::jsonb,
@@ -228,6 +228,24 @@ create unique index if not exists tenant_deletion_requests_one_open_per_tenant
   on public.tenant_deletion_requests(tenant_id) where status='retention';
 alter table public.tenant_deletion_requests enable row level security;
 
+-- Keep financial, partner and audit evidence after the tenant record is purged.
+alter table public.platform_payments alter column tenant_id drop not null;
+alter table public.platform_payments drop constraint if exists platform_payments_tenant_id_fkey;
+alter table public.platform_payments add constraint platform_payments_tenant_id_fkey
+  foreign key (tenant_id) references public.tenants(id) on delete set null;
+
+alter table public.mgw_partner_commissions alter column tenant_id drop not null;
+alter table public.mgw_partner_commissions drop constraint if exists mgw_partner_commissions_tenant_id_fkey;
+alter table public.mgw_partner_commissions add constraint mgw_partner_commissions_tenant_id_fkey
+  foreign key (tenant_id) references public.tenants(id) on delete set null;
+
+alter table public.mgw_partner_referrals alter column tenant_id drop not null;
+alter table public.mgw_partner_referrals drop constraint if exists mgw_partner_referrals_tenant_id_fkey;
+alter table public.mgw_partner_referrals add constraint mgw_partner_referrals_tenant_id_fkey
+  foreign key (tenant_id) references public.tenants(id) on delete set null;
+
+
+
 create or replace function public.admin_request_tenant_deletion(
   p_tenant_id uuid,
   p_reason text
@@ -375,6 +393,12 @@ begin
     get diagnostics v_rows = row_count;
     if v_rows>0 then v_deleted:=v_deleted||jsonb_build_object(v_table.relname,v_rows); end if;
   end loop;
+
+  update public.platform_payments set tenant_id=null where tenant_id=v_req.tenant_id;
+  update public.mgw_partner_commissions set tenant_id=null where tenant_id=v_req.tenant_id;
+  update public.mgw_partner_referrals set tenant_id=null where tenant_id=v_req.tenant_id;
+  update public.tenant_data_reset_logs set tenant_id=null where tenant_id=v_req.tenant_id;
+  update public.tenant_deletion_requests set tenant_id=null where tenant_id=v_req.tenant_id and id<>p_request_id;
 
   update public.tenant_deletion_requests set status='purged',purged_at=now() where id=p_request_id;
   perform public.write_platform_audit_log(
