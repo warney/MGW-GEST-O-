@@ -788,6 +788,47 @@ test('Etapa 8 [6/16]: Cálculo de custos, lucro bruto e aviso honesto quando fal
   assert.equal(semCustoBundle.periodKpis.costCoverage, 'unavailable');
   assert.equal(semCustoBundle.periodKpis.grossProfit, null);
   assert.equal(semCustoBundle.periodKpis.grossMarginPercent, null);
+
+  // Venda antiga sem snapshot: usa o custo atual do produto como estimativa explícita.
+  const legacySaleWithCurrentCost = computeAdegaAnalyticsBundle({
+    establishmentName: 'Adega Teste',
+    products: fx.products,
+    combos: [],
+    inventory: fx.inventory,
+    expenses: [],
+    settings: SETTINGS,
+    filters: { preset: 'today' },
+    now,
+    sales: [{
+      id: 'sale_legacy_cost_fallback',
+      ownerId: 'tenant-adega-1',
+      date: '2026-11-29',
+      quantity: 1,
+      unitPrice: 140,
+      totalAmount: 140,
+      status: 'completed',
+      paymentMethod: 'Pix',
+      note: '',
+      items: [{
+        kind: 'product',
+        refId: 'prod_gin',
+        name: 'Gin Tanqueray 750ml',
+        quantity: 1,
+        unitPrice: 140,
+        lineTotal: 140,
+        estimatedUnitCost: 0,
+        xSaladasPerUnit: 0,
+        unitLabel: 'garrafa',
+        conversionFactor: 1,
+        baseQuantity: 1,
+        components: [],
+      }],
+      createdAtMs: now.getTime(),
+      updatedAtMs: now.getTime(),
+    }],
+  });
+  assert.equal(legacySaleWithCurrentCost.periodKpis.grossProfit, 60);
+  assert.equal(legacySaleWithCurrentCost.periodKpis.retroactivelyEstimatedItemsCount, 1);
 });
 
 // 7. Vendas por unidade e embalagem

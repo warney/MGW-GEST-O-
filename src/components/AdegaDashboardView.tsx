@@ -484,8 +484,10 @@ export function AdegaDashboardView({
                 Margem:{' '}
                 {bundle.periodKpis.grossMarginPercent?.toFixed(1).replace('.', ',')}% · Custo:{' '}
                 {formatCurrencyBRL(bundle.periodKpis.estimatedCost)}
-                {bundle.periodKpis.costCoverage === 'partial'
-                  ? ` (${bundle.periodKpis.uncostedItemsCount} itens sem custo)`
+                {bundle.periodKpis.retroactivelyEstimatedItemsCount > 0
+                  ? ` · ${bundle.periodKpis.retroactivelyEstimatedItemsCount} itens estimados pelo custo atual`
+                  : ''}{bundle.periodKpis.costCoverage === 'partial'
+                  ? ` · ${bundle.periodKpis.uncostedItemsCount} itens sem custo`
                   : ''}
               </p>
             </>

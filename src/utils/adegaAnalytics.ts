@@ -199,6 +199,7 @@ interface ResolvedLineEconomics {
   grossLineTotal: number;
   estimatedCost: number;
   hasCostData: boolean;
+  isRetroactivelyEstimated: boolean;
   category: string;
   baseQuantity: number;
   conversionFactor: number;
@@ -211,7 +212,7 @@ function resolveSaleLines(
   comboMap: Map<string, ComboRecord>,
   balanceMap: Map<string, InventoryBalanceRecord>,
 ): ResolvedLineEconomics[] {
-  void balanceMap; // Current stock costs must never rewrite historical sale costs.
+  // Snapshots are authoritative. Current catalog/stock costs are estimates only for legacy sales without snapshots.
   const rawItems: SaleLineItemSnapshot[] =
     sale.items && sale.items.length > 0
       ? sale.items
@@ -257,6 +258,7 @@ function resolveSaleLines(
 
     let estimatedCost = 0;
     let hasCostData = false;
+    let isRetroactivelyEstimated = false;
     let category = 'Sem categoria';
     let unitLabel = (it.unitLabel || '').trim();
 
@@ -269,6 +271,41 @@ function resolveSaleLines(
       if (Number.isFinite(snapUnitCost) && snapUnitCost > 0 && qty > 0) {
         estimatedCost = roundCurrency(snapUnitCost * qty);
         hasCostData = true;
+      } else if (combo && qty > 0) {
+        const components = combo.components ?? [];
+        if (components.length > 0) {
+          let componentsCost = 0;
+          let allComponentsCosted = true;
+          for (const component of components) {
+            const componentProduct = productMap.get(component.productId);
+            if (!componentProduct) {
+              allComponentsCosted = false;
+              break;
+            }
+            const componentCost = resolveComponentUnitCost(
+              componentProduct,
+              balanceMap.get(component.productId),
+            );
+            if (componentCost <= 0) {
+              allComponentsCosted = false;
+              break;
+            }
+            const componentBaseQty = Number(component.baseQuantity) > 0
+              ? Number(component.baseQuantity)
+              : Math.max(0, Number(component.quantity) || 0) *
+                Math.max(0.001, Number(component.conversionFactor) || 1);
+            componentsCost += componentBaseQty * componentCost;
+          }
+          if (allComponentsCosted && componentsCost > 0) {
+            estimatedCost = roundCurrency(componentsCost * qty);
+            hasCostData = true;
+            isRetroactivelyEstimated = true;
+          }
+        } else if (Number(combo.estimatedCost) > 0) {
+          estimatedCost = roundCurrency(Number(combo.estimatedCost) * qty);
+          hasCostData = true;
+          isRetroactivelyEstimated = true;
+        }
       }
     } else {
       const prod = productMap.get(it.refId);
@@ -280,6 +317,13 @@ function resolveSaleLines(
       if (Number.isFinite(snapUnitCost) && snapUnitCost > 0 && qty > 0) {
         estimatedCost = roundCurrency(snapUnitCost * qty);
         hasCostData = true;
+      } else if (prod && qty > 0) {
+        const currentUnitCost = resolveComponentUnitCost(prod, bal);
+        if (currentUnitCost > 0) {
+          estimatedCost = roundCurrency(currentUnitCost * baseQuantity);
+          hasCostData = true;
+          isRetroactivelyEstimated = true;
+        }
       }
     }
 
@@ -289,6 +333,7 @@ function resolveSaleLines(
       grossLineTotal,
       estimatedCost,
       hasCostData,
+      isRetroactivelyEstimated,
       category,
       baseQuantity,
       conversionFactor: factor,
@@ -402,6 +447,7 @@ function computePeriodKpisWindow(params: {
   let estimatedCost = 0;
   let costedRevenue = 0;
   let uncostedItemsCount = 0;
+  let retroactivelyEstimatedItemsCount = 0;
   let totalItemsCount = 0;
   let cancelledCount = 0;
   let cancelledAmount = 0;
@@ -486,6 +532,7 @@ function computePeriodKpisWindow(params: {
     for (const line of matchingLines) {
       totalItemsCount += 1;
       if (line.hasCostData) {
+        if (line.isRetroactivelyEstimated) retroactivelyEstimatedItemsCount += 1;
         estimatedCost = roundCurrency(estimatedCost + line.estimatedCost);
         costedRevenue = roundCurrency(costedRevenue + line.effectiveRevenue);
       } else {
@@ -510,8 +557,7 @@ function computePeriodKpisWindow(params: {
     costCoverage = 'partial';
   }
 
-  // Lucro bruto só é apresentado quando todos os itens têm custo salvo na venda.
-  // Um subtotal parcial não pode ser apresentado como lucro do período.
+  // O lucro só é apresentado quando todos os itens têm custo conhecido (snapshot ou estimativa atual identificada).
   const grossProfit =
     costCoverage === 'complete'
       ? roundCurrency(costedRevenue - estimatedCost)
@@ -537,6 +583,7 @@ function computePeriodKpisWindow(params: {
     grossMarginPercent,
     costCoverage,
     uncostedItemsCount,
+    retroactivelyEstimatedItemsCount,
     totalItemsCount,
     expensesTotal,
     financialResult,
