@@ -809,7 +809,7 @@ export function EstablishmentsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {canMutate && (
+                  {canMutate && deletionRequest?.status !== 'retention' && (
                     <>
                       {detailTenant.status === 'active' ? (
                         <button
@@ -841,7 +841,7 @@ export function EstablishmentsView({
                         </button>
                       )}
 
-                      {!detailTenant.is_founder_account && detailTenant.status !== 'archived' && (
+                      {!detailTenant.is_founder_account && detailTenant.status !== 'archived' && deletionRequest?.status !== 'retention' && (
                         <button
                           type="button"
                           onClick={() => setPendingDeletionAction(detailTenant)}
