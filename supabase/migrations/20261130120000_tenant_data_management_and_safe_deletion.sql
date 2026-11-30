@@ -29,9 +29,9 @@ declare
   v_protected constant text[] := array[
     'tenants','tenant_members','tenant_invitations','subscriptions',
     'shop_settings','digital_menu_settings','tenant_push_subscriptions',
-    'tenant_data_reset_logs','platform_payments','mp_webhook_events',
+    'tenant_data_reset_logs','tenant_deletion_requests','platform_payments','mp_webhook_events',
     'support_tickets','platform_audit_logs','tenant_audit_logs',
-    'mgw_partner_commissions','mgw_partner_referrals',
+    'mgw_partner_commissions','mgw_partner_referrals','digital_menu_promo_banners',
     'delivery_customer_classification_settings','delivery_pricing_settings',
     'review_moderation_logs'
   ];
