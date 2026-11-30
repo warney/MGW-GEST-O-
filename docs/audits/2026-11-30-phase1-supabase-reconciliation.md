@@ -109,3 +109,48 @@ A tabela de logs não foi adicionada à publicação Realtime por essa migration
 ## Decisão
 
 A reconciliação inicial de Edge Functions e Web Push foi executada. A sincronização completa do histórico de migrations **não está concluída** e não deve ser forçada por renomeação ou replay cego. Nenhuma alteração foi feita em `main`; as alterações versionadas desta etapa ficam na branch de auditoria até revisão.
+
+
+## Validação final complementar (30/11/2026)
+
+### CI / build / testes
+
+Após corrigir duas expectativas inválidas nos testes (uma fixture fora da janela de 24 horas e uma expectativa duplicada para `/parceiros`), o workflow `MGW Supabase Auth Preview Validation` concluiu com sucesso:
+- TypeScript: sucesso.
+- Testes do app: 206 aprovados, 0 falhas.
+- Build de produção do app: sucesso.
+- O projeto MGW Admin: lint, testes e build concluídos com sucesso nos workflows de validação dos módulos Parceiros e CRM.
+
+Os workflows `MGW menu addons validation`, `MGW Parceiros validation` e `MGW Parceiros CRM validation` também concluíram com sucesso.
+
+### Endurecimento adicional aplicado em produção
+
+Foi aplicada e verificada a migration `restrict_trigger_helpers_and_private_tenant_logs`:
+- As funções `guard_mgw_menu_addon_tenant()` e `validate_sale_customer_tenant()` deixaram de aceitar execução direta por `anon` e `authenticated`; seus triggers continuam associados às funções.
+- As tabelas `tenant_data_reset_logs` e `tenant_deletion_requests` não aceitam mais leitura direta por `anon` ou `authenticated`; o acesso administrativo permanece via RPCs autorizadas.
+- As funções públicas de menu, pedido, rastreamento, convite/avaliação e atribuição de parceiros continuam acessíveis a `anon` intencionalmente.
+
+Verificação pós-aplicação: as oito permissões diretas revogadas retornaram `false`; as RPCs públicas previstas continuam com `EXECUTE` para `anon`.
+
+### Segurança e advisories
+
+- Supabase Security Advisor não reportou findings de severidade crítica.
+- Ainda há avisos não críticos: funções `SECURITY DEFINER` chamadas por usuários autenticados (97 identificadas pelo linter, que precisam de revisão individual de autorização), endpoints públicos `SECURITY DEFINER` intencionais, proteção contra senhas vazadas desativada e otimizações de RLS/índices.
+- 12 tabelas estão com RLS habilitado e sem políticas. A inspeção de privilégios mostrou que 10 não concedem acesso direto a `anon`/ `authenticated` e são destinadas a acesso privilegiado; as duas tabelas de auditoria/exclusão tiveram seus grants diretos revogados nesta rodada. Isso não foi tratado como vulnerabilidade aberta de acesso direto.
+- Não foram removidos índices apenas por estarem sem uso; a baixa atividade/recência do banco torna essa recomendação inconclusiva.
+
+### Estado da reconciliação de migrations
+
+O histórico remoto agora contém 74 registros. O GitHub branch de auditoria contém as migrations locais e os dois arquivos de migrations efetivamente aplicadas nesta rodada.
+
+Os 16 registros históricos sem arquivo e os 33 pares com identificadores de versão diferentes permanecem como dívida de rastreabilidade, não como prova de schema ausente. A API de migrations fornece versão/nome, mas não o SQL original executado. Recriar SQL histórico por inferência, reaplicar migrations de forma cega ou alterar o histórico para forçar correspondência não é seguro. Por isso, essa parte foi encerrada como **limitação documentada**, não como sincronização fictícia.
+
+## Conclusão da Fase 1
+
+A auditoria técnica inicial e a reconciliação segura de Edge Functions, Web Push, permissões diretas sensíveis e testes foram concluídas. O app e o Admin passaram nos workflows observados. Não houve deploy Vercel.
+
+O PR permanece aberto em branch separada e não foi mesclado em `main`. Antes de marketing público, ainda recomendo:
+1. validar um pedido e uma notificação push reais em estabelecimento de teste;
+2. fazer revisão manual das 97 funções `SECURITY DEFINER` autenticadas, priorizando RPCs de escrita e administração;
+3. habilitar proteção contra senhas vazadas no Supabase Auth;
+4. manter a dívida de histórico de migrations registrada até recuperar SQL de origem confiável.
