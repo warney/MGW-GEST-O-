@@ -199,31 +199,6 @@ end;
 $$;
 
 
-create or replace function public.admin_get_tenant_deletion_request(p_tenant_id uuid)
-returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = pg_catalog, public, auth
-as $$
-declare
-  v_request public.tenant_deletion_requests%rowtype;
-begin
-  perform public.assert_platform_admin(array['super_admin'],false);
-  select * into v_request from public.tenant_deletion_requests
-   where tenant_id=p_tenant_id order by requested_at desc limit 1;
-  if not found then return null; end if;
-  return jsonb_build_object(
-    'id',v_request.id,'status',v_request.status,'reason',v_request.reason,
-    'requestedAt',v_request.requested_at,'retentionUntil',v_request.retention_until,
-    'cancelledAt',v_request.cancelled_at,'purgedAt',v_request.purged_at
-  );
-end;
-$$;
-
-revoke all on function public.admin_get_tenant_deletion_request(uuid) from public,anon;
-grant execute on function public.admin_get_tenant_deletion_request(uuid) to authenticated;
-
 revoke all on function public.tenant_reset_all_operational_data(uuid,text) from public, anon;
 grant execute on function public.tenant_reset_all_operational_data(uuid,text) to authenticated;
 revoke all on function public.tenant_delete_catalog_item(uuid,text,uuid) from public, anon;
@@ -277,6 +252,31 @@ alter table public.mgw_partner_referrals add constraint mgw_partner_referrals_te
   foreign key (tenant_id) references public.tenants(id) on delete set null;
 
 
+
+create or replace function public.admin_get_tenant_deletion_request(p_tenant_id uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public, auth
+as $$
+declare
+  v_request public.tenant_deletion_requests%rowtype;
+begin
+  perform public.assert_platform_admin(array['super_admin'],false);
+  select * into v_request from public.tenant_deletion_requests
+   where tenant_id=p_tenant_id order by requested_at desc limit 1;
+  if not found then return null; end if;
+  return jsonb_build_object(
+    'id',v_request.id,'status',v_request.status,'reason',v_request.reason,
+    'requestedAt',v_request.requested_at,'retentionUntil',v_request.retention_until,
+    'cancelledAt',v_request.cancelled_at,'purgedAt',v_request.purged_at
+  );
+end;
+$$;
+
+revoke all on function public.admin_get_tenant_deletion_request(uuid) from public,anon;
+grant execute on function public.admin_get_tenant_deletion_request(uuid) to authenticated;
 
 create or replace function public.admin_request_tenant_deletion(
   p_tenant_id uuid,
