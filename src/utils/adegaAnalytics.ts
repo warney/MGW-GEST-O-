@@ -1339,6 +1339,7 @@ export function computeAdegaAnalyticsBundle(params: {
   // Produtos em estoque + saúde + giro agrupado por unidade base compatível
   const stockProducts: AdegaStockProductRow[] = params.products
     .filter((p) => {
+      if (p.trackStock === false) return false;
       if (filters.productId !== 'all' && p.id !== filters.productId) return false;
       if (
         filters.category !== 'all' &&

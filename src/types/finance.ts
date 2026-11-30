@@ -267,6 +267,7 @@ export interface PublicCatalogProduct {
   saleUnit?: ProductSaleUnit;
   packageType?: ProductPackageType;
   unitsPerPackage?: number;
+  trackStock?: boolean;
   availableQty?: number;
   allowNegativeStock?: boolean;
   packagingOptions?: PublicCatalogPackagingOption[];
@@ -465,13 +466,23 @@ export interface PublicOrderTrackingRecord {
 
 export type ProductVolumeUnit = 'ml' | 'l' | 'g' | 'kg' | 'un';
 
-export type ProductSaleUnit =
+export type StandardProductSaleUnit =
   | 'unidade'
   | 'garrafa'
   | 'lata'
+  | 'long_neck'
+  | 'carteira'
   | 'pacote'
+  | 'maco'
   | 'caixa'
-  | 'fardo';
+  | 'fardo'
+  | 'pacote_gelo'
+  | 'kg'
+  | 'g'
+  | 'l'
+  | 'ml';
+
+export type ProductSaleUnit = StandardProductSaleUnit | (string & {});
 
 export type ProductPackageType = 'individual' | 'pacote' | 'caixa' | 'fardo';
 
@@ -483,6 +494,8 @@ export interface ProductRecord {
   unitPrice: number;
   countsAsXSalada: boolean;
   active: boolean;
+  trackStock?: boolean;
+  expiryDate?: string | null;
   imageUrl?: string;
   imagePath?: string;
   description?: string;
@@ -507,6 +520,8 @@ export interface ProductInput {
   unitPrice: number;
   countsAsXSalada: boolean;
   active: boolean;
+  trackStock?: boolean;
+  expiryDate?: string | null;
   imageUrl?: string;
   imagePath?: string;
   description?: string;
@@ -1158,7 +1173,8 @@ export type InventoryMovementType =
   | 'return_in'
   | 'combo_consumption'
   | 'sale_exit'
-  | 'sale_return';
+  | 'sale_return'
+  | 'initial_stock';
 
 export type InventoryMovementDirection = 'in' | 'out';
 
@@ -1170,7 +1186,8 @@ export type InventoryMovementOriginType =
   | 'return'
   | 'combo_consumption'
   | 'sale'
-  | 'online_order';
+  | 'online_order'
+  | 'initial_stock';
 
 export interface InventoryBalanceRecord {
   id: string;
@@ -1240,7 +1257,7 @@ export interface InventoryMovementRecord {
 
 export interface RecordInventoryMovementInput {
   productId: string;
-  movementType: Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment'>;
+  movementType: Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment' | 'initial_stock'>;
   inputQuantity: number;
   inputUnit?: string;
   conversionFactor?: number;
@@ -1251,6 +1268,50 @@ export interface RecordInventoryMovementInput {
   packagingConversionId?: string | null;
   idempotencyKey?: string;
   allowNegativeOverride?: boolean;
+}
+
+export interface AdegaIntegratedProductInput {
+  productId?: string | null;
+  name: string;
+  category: string;
+  unitPrice: number;
+  costPrice?: number;
+  saleUnit?: ProductSaleUnit;
+  packageType?: ProductPackageType;
+  unitsPerPackage?: number;
+  active: boolean;
+  trackStock: boolean;
+  description?: string;
+  brand?: string;
+  barcode?: string | null;
+  internalCode?: string | null;
+  volumeValue?: number | null;
+  volumeUnit?: ProductVolumeUnit | null;
+  expiryDate?: string | null;
+  notes?: string;
+  imageUrl?: string;
+  imagePath?: string;
+  initialStock?: number | null;
+  initialStockUnitFactor?: number;
+  initialStockUnitLabel?: string | null;
+  minStockQty?: number | null;
+  allowNegativeStock?: boolean | null;
+  packagingLabel?: string | null;
+  packagingType?: ProductSaleUnit | null;
+  packagingFactor?: number | null;
+  packagingSalePrice?: number | null;
+  packagingIsDefaultPurchase?: boolean;
+  supplierId?: string | null;
+  idempotencyKey?: string;
+}
+
+export interface AdegaIntegratedProductResult {
+  productId: string;
+  categoryId: string;
+  created: boolean;
+  trackStock: boolean;
+  initialStockApplied: number;
+  movementId: string | null;
 }
 
 export interface SupplierRecord {

@@ -44,10 +44,12 @@ import {
   reassignDeliveryCourier,
   receiveInventoryPurchaseItems,
   recordInventoryMovement,
+  reorderProductCategories,
   requestPasswordReset,
   respondDeliveryDispatch,
   reverseAdegaSale,
   saveAdegaComboWithComposition,
+  saveAdegaIntegratedProduct,
   updateAccountPassword,
   registerWithEmailPassword,
   registerPartnerWithEmailPassword,
@@ -85,6 +87,8 @@ import type { BusinessSegment } from './types/segments';
 import { normalizeBusinessSegment } from './services/segmentEngine';
 import { hasTenantPermission, selectAuthorizedTenant } from './services/rbacPolicy';
 import {
+  type AdegaIntegratedProductInput,
+  type AdegaIntegratedProductResult,
   type AdegaSaleInput,
   type AdegaSaleMutationResult,
   type AdegaSaleReversalInput,
@@ -388,6 +392,9 @@ export default function App() {
   }));
   const [dataLoading, setDataLoading] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [dismissedSetupTenants, setDismissedSetupTenants] = useState<
+    Record<string, boolean>
+  >({});
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     try {
@@ -1305,6 +1312,31 @@ export default function App() {
     return savedId;
   }
 
+  async function handleSaveAdegaIntegratedProduct(
+    input: AdegaIntegratedProductInput,
+  ): Promise<AdegaIntegratedProductResult> {
+    if (!dataContext) {
+      throw new Error('Sessão não inicializada.');
+    }
+    const result = await saveAdegaIntegratedProduct(dataContext, input);
+    showToast(
+      result.created
+        ? result.trackStock && result.initialStockApplied > 0
+          ? 'Produto cadastrado no cardápio e estoque inicial registrado.'
+          : 'Produto cadastrado no cardápio.'
+        : 'Produto atualizado.',
+    );
+    return result;
+  }
+
+  async function handleReorderProductCategories(
+    orderedIds: string[],
+  ): Promise<void> {
+    if (!dataContext) return;
+    await reorderProductCategories(dataContext, orderedIds);
+    showToast('Ordem das categorias atualizada.');
+  }
+
   async function handleSaveDigitalMenuSettings(next: DigitalMenuSettingsInput) {
     if (!dataContext) return;
     await saveDigitalMenuSettings(dataContext, next);
@@ -2005,6 +2037,31 @@ export default function App() {
   const canWriteCatalog = hasTenantPermission(activeTenant.role, 'catalog:write');
   const canAccessSettingsRoute = canWriteSettings || canWriteCatalog;
 
+  const firstSetupStorageKey = `mgw_adega_setup_dismissed_${activeTenant.tenantId}`;
+  const isFirstSetupDismissed = (() => {
+    if (dismissedSetupTenants[activeTenant.tenantId]) return true;
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.sessionStorage.getItem(firstSetupStorageKey) === '1';
+    } catch {
+      return false;
+    }
+  })();
+
+  const handleDismissFirstSetup = () => {
+    setDismissedSetupTenants((prev) => ({
+      ...prev,
+      [activeTenant.tenantId]: true,
+    }));
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.setItem(firstSetupStorageKey, '1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  };
+
   const visibleRouteIds: AppRoute[] = [];
   if (canViewDashboard) visibleRouteIds.push('dashboard');
   if (canReadSales) visibleRouteIds.push('orders');
@@ -2247,6 +2304,7 @@ export default function App() {
             canViewDashboard &&
             (activeSegment === 'adega' ? (
               <AdegaDashboardView
+                workspaceId={dataContext?.tenant.tenantId || activeTenant.tenantId}
                 sales={sales}
                 expenses={expenses}
                 products={products}
@@ -2282,6 +2340,14 @@ export default function App() {
                 onOpenReports={
                   canViewReports ? () => setRoute('reports') : undefined
                 }
+                onSaveAdegaIntegratedProduct={
+                  canWriteCatalog ? handleSaveAdegaIntegratedProduct : undefined
+                }
+                onRecordInventoryMovement={
+                  canWriteInventory ? handleRecordInventoryMovement : undefined
+                }
+                firstSetupDismissed={isFirstSetupDismissed}
+                onDismissFirstSetup={handleDismissFirstSetup}
               />
             ) : (
               <DashboardView
@@ -2593,6 +2659,7 @@ export default function App() {
 
           {effectiveRoute === 'inventory' && canReadInventory && (
             <InventoryView
+              workspaceId={dataContext?.tenant.tenantId || activeTenant.tenantId}
               establishmentName={
                 digitalMenuSettings.storeName ||
                 settings.establishmentName ||
@@ -2602,6 +2669,9 @@ export default function App() {
               inventory={inventory}
               canWrite={canWriteInventory}
               isLoading={dataLoading}
+              onSaveAdegaIntegratedProduct={
+                canWriteCatalog ? handleSaveAdegaIntegratedProduct : undefined
+              }
               onRecordMovement={handleRecordInventoryMovement}
               onSaveProductConfig={handleSaveInventoryProductConfig}
               onSavePackagingConversion={handleSaveInventoryPackagingConversion}
@@ -2643,8 +2713,25 @@ export default function App() {
               onCreateCombo={handleCreateCombo}
               onUpdateCombo={handleUpdateCombo}
               onSaveAdegaCombo={handleSaveAdegaCombo}
+              onSaveAdegaIntegratedProduct={
+                activeSegment === 'adega' && canWriteCatalog
+                  ? handleSaveAdegaIntegratedProduct
+                  : undefined
+              }
+              onReorderProductCategories={
+                activeSegment === 'adega' && canWriteCatalog
+                  ? handleReorderProductCategories
+                  : undefined
+              }
+              onRecordInventoryMovement={
+                canWriteInventory ? handleRecordInventoryMovement : undefined
+              }
               inventoryBalances={inventory.balances}
               packagingConversions={inventory.packagingConversions}
+              suppliers={inventory.suppliers}
+              productSuppliers={inventory.productSuppliers}
+              firstSetupDismissed={isFirstSetupDismissed}
+              onDismissFirstSetup={handleDismissFirstSetup}
               onSeedCatalog={handleSeedCatalog}
               onPreviewPublicMenu={(slug) =>
                 navigatePublicPath(slug ? `/cardapio/${slug}` : '/cardapio')

@@ -58,6 +58,8 @@ import {
   type AdegaSaleInput,
   type AdegaSaleMutationResult,
   type AdegaSaleReversalInput,
+  type AdegaIntegratedProductInput,
+  type AdegaIntegratedProductResult,
 } from '../types/finance';
 import type { AdegaServerMetricsSnapshot } from '../types/adegaReports';
 import { createAdegaSaleIdempotencyKey } from '../utils/adegaSales';
@@ -1534,11 +1536,17 @@ export function subscribeAllTenantData(
     );
 
   if (isAdegaSegment) {
-    channel = channel.on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: 'combo_components', filter: `tenant_id=eq.${tenantId}` },
-      () => void fetchCombos().catch((e) => active && callbacks.onError(e as Error)),
-    );
+    channel = channel
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'combo_components', filter: `tenant_id=eq.${tenantId}` },
+        () => void fetchCombos().catch((e) => active && callbacks.onError(e as Error)),
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'product_categories', filter: `tenant_id=eq.${tenantId}` },
+        () => void fetchProducts().catch((e) => active && callbacks.onError(e as Error)),
+      );
   }
 
   if (canReadSales) {
@@ -3747,6 +3755,133 @@ export async function fetchAdegaServerMetricsSnapshot(
   if (!data || typeof data !== 'object') return null;
   return data as AdegaServerMetricsSnapshot;
 }
+
+// ==================== CADASTRO INTEGRADO ADEGA (CARDAPIO + ESTOQUE) ====================
+
+export async function saveAdegaIntegratedProduct(
+  ctx: DataExecutionContext,
+  input: AdegaIntegratedProductInput,
+): Promise<AdegaIntegratedProductResult> {
+  if (normalizeBusinessSegment(ctx.tenant.businessSegment) !== 'adega') {
+    throw new Error(
+      'Fluxo integrado de cadastro disponível apenas para estabelecimentos do segmento Adega.',
+    );
+  }
+  if (!hasTenantPermission(ctx.tenant.role, 'catalog:write')) {
+    throw new Error(
+      'Permissão insuficiente para cadastrar ou editar produtos neste estabelecimento.',
+    );
+  }
+
+  const idemKey =
+    input.idempotencyKey?.trim().slice(0, 120) ||
+    createInventoryIdempotencyKey('adg_prod');
+
+  if (isDemoSandboxActive()) {
+    return demoMutations.saveAdegaIntegratedProduct(
+      { ...input, idempotencyKey: idemKey },
+      ctx.user.email,
+    );
+  }
+
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('adega_upsert_integrated_product', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_product_id: input.productId ?? null,
+    p_name: input.name,
+    p_category: input.category,
+    p_unit_price: roundCurrency(Math.max(0, Number(input.unitPrice) || 0)),
+    p_cost_price: roundCurrency(Math.max(0, Number(input.costPrice) || 0)),
+    p_sale_unit: input.saleUnit || 'unidade',
+    p_package_type: input.packageType || 'individual',
+    p_units_per_package: Math.max(1, Math.trunc(Number(input.unitsPerPackage) || 1)),
+    p_active: input.active !== false,
+    p_track_stock: input.trackStock !== false,
+    p_description: input.description ?? '',
+    p_brand: input.brand ?? '',
+    p_barcode: input.barcode ?? null,
+    p_internal_code: input.internalCode ?? null,
+    p_volume_value: input.volumeValue ?? null,
+    p_volume_unit: input.volumeUnit ?? null,
+    p_expiry_date: input.expiryDate ?? null,
+    p_notes: input.notes ?? '',
+    p_image_url: input.imageUrl ?? '',
+    p_image_path: input.imagePath ?? '',
+    p_initial_stock:
+      input.initialStock !== undefined && input.initialStock !== null
+        ? Number(input.initialStock)
+        : null,
+    p_initial_stock_unit_factor:
+      input.initialStockUnitFactor !== undefined
+        ? Math.max(0.001, Number(input.initialStockUnitFactor) || 1)
+        : 1,
+    p_initial_stock_unit_label: input.initialStockUnitLabel ?? null,
+    p_min_stock_qty:
+      input.minStockQty !== undefined && input.minStockQty !== null
+        ? Math.max(0, Number(input.minStockQty) || 0)
+        : 0,
+    p_allow_negative_stock:
+      input.allowNegativeStock !== undefined && input.allowNegativeStock !== null
+        ? Boolean(input.allowNegativeStock)
+        : false,
+    p_packaging_label: input.packagingLabel ?? null,
+    p_packaging_type: input.packagingType ?? 'pacote',
+    p_packaging_factor:
+      input.packagingFactor !== undefined && input.packagingFactor !== null
+        ? Number(input.packagingFactor)
+        : null,
+    p_packaging_sale_price:
+      input.packagingSalePrice !== undefined && input.packagingSalePrice !== null
+        ? roundCurrency(Math.max(0, Number(input.packagingSalePrice) || 0))
+        : null,
+    p_packaging_is_default_purchase: input.packagingIsDefaultPurchase !== false,
+    p_supplier_id: input.supplierId ?? null,
+    p_idempotency_key: idemKey,
+  });
+
+  if (error) {
+    throw new Error(mapProductMutationErrorMessage(error));
+  }
+  notifyTenantRefresh(ctx.tenant.tenantId);
+
+  const res = (data ?? {}) as Record<string, unknown>;
+  return {
+    productId: String(res.productId || input.productId || ''),
+    categoryId: String(res.categoryId || ''),
+    created: Boolean(res.created),
+    trackStock: res.trackStock !== false,
+    initialStockApplied: Number(res.initialStockApplied ?? 0),
+    movementId: res.movementId ? String(res.movementId) : null,
+  };
+}
+
+export async function reorderProductCategories(
+  ctx: DataExecutionContext,
+  orderedIds: string[],
+): Promise<void> {
+  if (!hasTenantPermission(ctx.tenant.role, 'catalog:write')) {
+    throw new Error('Permissão insuficiente para reordenar categorias.');
+  }
+  if (orderedIds.length === 0) return;
+
+  if (isDemoSandboxActive()) {
+    demoMutations.reorderProductCategories(orderedIds);
+    return;
+  }
+
+  if (normalizeBusinessSegment(ctx.tenant.businessSegment) !== 'adega') {
+    throw new Error('Reordenação via RPC disponível apenas para o segmento Adega.');
+  }
+
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.rpc('adega_reorder_product_categories', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_ordered_ids: orderedIds,
+  });
+  if (error) throw new Error(error.message);
+  notifyTenantRefresh(ctx.tenant.tenantId);
+}
+
 
 
 

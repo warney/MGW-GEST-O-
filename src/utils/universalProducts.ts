@@ -4,6 +4,7 @@ import type {
   ProductRecord,
   ProductSaleUnit,
   ProductVolumeUnit,
+  StandardProductSaleUnit,
 } from '../types/finance';
 import type { BusinessSegment } from '../types/segments';
 import { roundCurrency } from './finance';
@@ -16,7 +17,24 @@ export const PRODUCT_VOLUME_UNITS: readonly ProductVolumeUnit[] = [
   'un',
 ] as const;
 
-export const PRODUCT_SALE_UNITS: readonly ProductSaleUnit[] = [
+export const PRODUCT_SALE_UNITS: readonly StandardProductSaleUnit[] = [
+  'unidade',
+  'garrafa',
+  'lata',
+  'long_neck',
+  'carteira',
+  'pacote',
+  'maco',
+  'caixa',
+  'fardo',
+  'pacote_gelo',
+  'kg',
+  'g',
+  'l',
+  'ml',
+] as const;
+
+export const LEGACY_PRODUCT_SALE_UNITS: readonly StandardProductSaleUnit[] = [
   'unidade',
   'garrafa',
   'lata',
@@ -48,13 +66,21 @@ export const PRODUCT_VOLUME_UNIT_SHORT: Record<ProductVolumeUnit, string> = {
   un: 'un',
 };
 
-export const PRODUCT_SALE_UNIT_LABELS: Record<ProductSaleUnit, string> = {
+export const PRODUCT_SALE_UNIT_LABELS: Record<StandardProductSaleUnit, string> = {
   unidade: 'Unidade',
   garrafa: 'Garrafa',
   lata: 'Lata',
+  long_neck: 'Long Neck',
+  carteira: 'Carteira',
   pacote: 'Pacote',
+  maco: 'Maço',
   caixa: 'Caixa',
   fardo: 'Fardo',
+  pacote_gelo: 'Pacote de Gelo',
+  kg: 'Kg',
+  g: 'g',
+  l: 'Litro',
+  ml: 'ml',
 };
 
 export const PRODUCT_PACKAGE_TYPE_LABELS: Record<ProductPackageType, string> = {
@@ -91,11 +117,20 @@ export function normalizeVolumeUnit(
 
 export function normalizeSaleUnit(raw: unknown): ProductSaleUnit {
   if (typeof raw !== 'string') return 'unidade';
-  const clean = raw.trim().toLowerCase();
+  const clean = raw.trim().toLowerCase().slice(0, 40);
+  if (!clean) return 'unidade';
   if ((PRODUCT_SALE_UNITS as readonly string[]).includes(clean)) {
-    return clean as ProductSaleUnit;
+    return clean as StandardProductSaleUnit;
   }
-  return 'unidade';
+  return clean;
+}
+
+export function formatSaleUnitLabel(raw?: string | null): string {
+  const normalized = normalizeSaleUnit(raw);
+  if (normalized in PRODUCT_SALE_UNIT_LABELS) {
+    return PRODUCT_SALE_UNIT_LABELS[normalized as StandardProductSaleUnit];
+  }
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
 
 export function normalizePackageType(raw: unknown): ProductPackageType {
@@ -115,6 +150,14 @@ export function normalizeBarcodeInput(raw?: string | null): string | null {
 
 export function isValidBarcodeFormat(barcode: string): boolean {
   return /^[0-9]{8,14}$/.test(barcode);
+}
+
+export function normalizeExpiryDateInput(raw?: string | null): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return null;
+  return trimmed;
 }
 
 /**
@@ -213,9 +256,13 @@ export function formatProductPackagingLabel(product: {
     return `${PRODUCT_PACKAGE_TYPE_LABELS[packageType]} c/ ${units} un`;
   }
   if (saleUnit !== 'unidade') {
-    return PRODUCT_SALE_UNIT_LABELS[saleUnit];
+    return formatSaleUnitLabel(saleUnit);
   }
   return '';
+}
+
+export function isProductStockTracked(product: { trackStock?: boolean | null }): boolean {
+  return product.trackStock !== false;
 }
 
 export function hasExplicitUniversalProductFields(input: ProductInput): boolean {
@@ -230,7 +277,9 @@ export function hasExplicitUniversalProductFields(input: ProductInput): boolean 
     input.volumeUnit !== undefined ||
     input.saleUnit !== undefined ||
     input.packageType !== undefined ||
-    input.unitsPerPackage !== undefined
+    input.unitsPerPackage !== undefined ||
+    input.trackStock !== undefined ||
+    input.expiryDate !== undefined
   );
 }
 
@@ -252,6 +301,8 @@ export function buildProductInputFromRecord(
     imagePath: product.imagePath || '',
   };
 
+  if (product.trackStock !== undefined) base.trackStock = product.trackStock;
+  if (product.expiryDate !== undefined) base.expiryDate = product.expiryDate;
   if (product.description !== undefined) base.description = product.description;
   if (product.internalCode !== undefined) base.internalCode = product.internalCode;
   if (product.costPrice !== undefined) base.costPrice = product.costPrice;
@@ -293,6 +344,8 @@ export interface UniversalProductValidationInput {
   unitsPerPackageRaw?: string | number;
   countsAsXSalada?: boolean;
   active?: boolean;
+  trackStock?: boolean;
+  expiryDate?: string | null;
   imageUrl?: string;
   imagePath?: string;
 }
@@ -405,6 +458,11 @@ export function validateUniversalProductInput(
   const cleanDescription = (raw.description || '').trim().slice(0, 400);
   const cleanBrand = (raw.brand || '').trim().slice(0, 80);
   const cleanNotes = (raw.notes || '').trim().slice(0, 400);
+  const expiryRaw = (raw.expiryDate || '').trim();
+  const cleanExpiry = expiryRaw ? normalizeExpiryDateInput(expiryRaw) : null;
+  if (expiryRaw && !cleanExpiry) {
+    throw new Error('Informe uma data de validade válida (AAAA-MM-DD).');
+  }
 
   return {
     name: cleanName,
@@ -413,6 +471,8 @@ export function validateUniversalProductInput(
     countsAsXSalada:
       options.segment === 'adega' ? false : Boolean(raw.countsAsXSalada),
     active: raw.active !== false,
+    trackStock: raw.trackStock !== false,
+    expiryDate: cleanExpiry,
     imageUrl: (raw.imageUrl || '').trim(),
     imagePath: (raw.imagePath || '').trim(),
     description: cleanDescription,

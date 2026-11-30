@@ -19,11 +19,14 @@ import type {
   AdegaServerMetricsSnapshot,
 } from '../types/adegaReports';
 import type {
+  AdegaIntegratedProductInput,
+  AdegaIntegratedProductResult,
   ComboRecord,
   ExpenseRecord,
   InventoryDataBundle,
   OnlineOrderRecord,
   ProductRecord,
+  RecordInventoryMovementInput,
   SaleRecord,
   ShopSettings,
 } from '../types/finance';
@@ -52,8 +55,11 @@ import {
   AdegaPeriodComparisonChart,
   AdegaRevenueProfitChart,
 } from './AdegaCharts';
+import { AdegaFirstSetupFlow } from './adega/AdegaFirstSetupFlow';
+import { AdegaIntegratedProductModal } from './adega/AdegaIntegratedProductModal';
 
 interface AdegaDashboardViewProps {
+  workspaceId?: string;
   sales: SaleRecord[];
   expenses: ExpenseRecord[];
   products: ProductRecord[];
@@ -71,6 +77,14 @@ interface AdegaDashboardViewProps {
   onOpenOrders?: () => void;
   onOpenInventory?: () => void;
   onOpenReports?: () => void;
+  onSaveAdegaIntegratedProduct?: (
+    input: AdegaIntegratedProductInput,
+  ) => Promise<AdegaIntegratedProductResult>;
+  onRecordInventoryMovement?: (
+    input: RecordInventoryMovementInput,
+  ) => Promise<{ movementId: string; newBalance: number }>;
+  firstSetupDismissed?: boolean;
+  onDismissFirstSetup?: () => void;
 }
 
 function DeltaRow({
@@ -109,6 +123,7 @@ function DeltaRow({
 }
 
 export function AdegaDashboardView({
+  workspaceId = '',
   sales,
   expenses,
   products,
@@ -126,6 +141,10 @@ export function AdegaDashboardView({
   onOpenOrders,
   onOpenInventory,
   onOpenReports,
+  onSaveAdegaIntegratedProduct,
+  onRecordInventoryMovement,
+  firstSetupDismissed = false,
+  onDismissFirstSetup,
 }: AdegaDashboardViewProps) {
   const [preset, setPreset] = useState<AdegaPeriodPreset>('last30');
   const [customStart, setCustomStart] = useState(() =>
@@ -137,6 +156,8 @@ export function AdegaDashboardView({
   const [chartMode, setChartMode] = useState<'daily' | 'monthly'>('daily');
   const [serverSnapshot, setServerSnapshot] =
     useState<AdegaServerMetricsSnapshot | null>(null);
+  const [setupModalOpen, setSetupModalOpen] = useState(false);
+  const [setupInitialCategory, setSetupInitialCategory] = useState<string | undefined>();
 
   const firstName = useMemo(
     () => getUserGreetingFirstName(userEmail),
@@ -308,6 +329,19 @@ export function AdegaDashboardView({
           )}
         </div>
       </section>
+
+      {products.length === 0 &&
+        !firstSetupDismissed &&
+        onSaveAdegaIntegratedProduct &&
+        (workspaceId || dataContext?.tenant.tenantId) && (
+          <AdegaFirstSetupFlow
+            onStartProduct={(initialCat) => {
+              setSetupInitialCategory(initialCat);
+              setSetupModalOpen(true);
+            }}
+            onDismiss={() => onDismissFirstSetup?.()}
+          />
+        )}
 
       {/* Period Filter Strip */}
       <section className="bg-[#FFFFFF] border border-[#E8EAF0] rounded-2xl p-3.5 sm:p-4 shadow-[0_2px_8px_rgba(23,32,51,0.04)] space-y-3">
@@ -850,6 +884,29 @@ export function AdegaDashboardView({
           </div>
         </div>
       </section>
+
+      {onSaveAdegaIntegratedProduct && (workspaceId || dataContext?.tenant.tenantId) && (
+        <AdegaIntegratedProductModal
+          open={setupModalOpen}
+          workspaceId={workspaceId || dataContext?.tenant.tenantId || ''}
+          editingProduct={null}
+          initialCategory={setupInitialCategory}
+          existingProducts={products}
+          selectableCategories={Array.from(
+            new Set(products.map((p) => p.category).filter(Boolean)),
+          )}
+          inventoryBalances={inventory.balances}
+          packagingConversions={inventory.packagingConversions}
+          suppliers={inventory.suppliers}
+          productSuppliers={inventory.productSuppliers}
+          onSaveIntegratedProduct={onSaveAdegaIntegratedProduct}
+          onRecordInventoryMovement={onRecordInventoryMovement}
+          onClose={() => {
+            setSetupModalOpen(false);
+            setSetupInitialCategory(undefined);
+          }}
+        />
+      )}
     </div>
   );
 }

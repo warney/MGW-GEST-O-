@@ -46,6 +46,7 @@ export const MOVEMENT_TYPE_LABELS: Record<InventoryMovementType, string> = {
   combo_consumption: 'Consumo de combo',
   sale_exit: 'Saída por venda',
   sale_return: 'Devolução / Estorno de venda',
+  initial_stock: 'Estoque inicial',
 };
 
 export const PURCHASE_STATUS_LABELS: Record<PurchaseOrderStatus, string> = {
@@ -104,7 +105,8 @@ export function getMovementDirection(
     movementType === 'purchase_receipt' ||
     movementType === 'adjustment_in' ||
     movementType === 'return_in' ||
-    movementType === 'sale_return'
+    movementType === 'sale_return' ||
+    movementType === 'initial_stock'
   ) {
     return 'in';
   }
@@ -373,6 +375,7 @@ export function canCancelPurchaseOrderStatus(status: PurchaseOrderStatus): boole
 export interface ProductInventorySummaryRow {
   product: ProductRecord;
   balance: InventoryBalanceRecord | null;
+  trackStock: boolean;
   availableQty: number;
   reservedQty: number;
   minStockQty: number;
@@ -393,6 +396,7 @@ export function buildProductInventoryRows(
   }
 
   return products.map((product) => {
+    const trackStock = product.trackStock !== false;
     const balance = balanceByProduct.get(product.id) ?? null;
     const availableQty = roundQty(balance?.availableQty ?? 0);
     const reservedQty = roundQty(balance?.reservedQty ?? 0);
@@ -404,15 +408,17 @@ export function buildProductInventoryRows(
       balance?.lastCostPrice ?? product.costPrice ?? 0,
     );
     const allowNegativeStock = balance?.allowNegativeStock ?? false;
-    const estimatedTotalValue = computeEstimatedInventoryValue(
-      availableQty,
-      averageUnitCost,
-    );
-    const status = classifyStockStatus(availableQty, minStockQty);
+    const estimatedTotalValue = trackStock
+      ? computeEstimatedInventoryValue(availableQty, averageUnitCost)
+      : 0;
+    const status = trackStock
+      ? classifyStockStatus(availableQty, minStockQty)
+      : 'normal';
 
     return {
       product,
       balance,
+      trackStock,
       availableQty,
       reservedQty,
       minStockQty,
@@ -448,6 +454,7 @@ export function buildInventoryOverviewSummary(
   let nearMinimumCount = 0;
 
   for (const row of rows) {
+    if (!row.trackStock) continue;
     if (!row.product.active && row.availableQty === 0) continue;
     if (row.availableQty > 0) {
       totalUnitsAvailable = roundQty(totalUnitsAvailable + row.availableQty);
@@ -468,7 +475,9 @@ export function buildInventoryOverviewSummary(
   ).length;
 
   return {
-    totalTrackedProducts: rows.filter((r) => r.product.active || r.availableQty !== 0).length,
+    totalTrackedProducts: rows.filter(
+      (r) => r.trackStock && (r.product.active || r.availableQty !== 0),
+    ).length,
     totalUnitsAvailable,
     totalEstimatedValue,
     outOfStockCount,

@@ -15,6 +15,8 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import type {
+  AdegaIntegratedProductInput,
+  AdegaIntegratedProductResult,
   CreatePurchaseOrderInput,
   InventoryDataBundle,
   InventoryMovementType,
@@ -41,6 +43,7 @@ import {
   PURCHASE_STATUS_LABELS,
   STOCK_STATUS_LABELS,
 } from '../utils/inventory';
+import { AdegaIntegratedProductModal } from './adega/AdegaIntegratedProductModal';
 import { InventoryCountsTab } from './inventory/InventoryCountsTab';
 import { InventoryMovementModal } from './inventory/InventoryMovementModal';
 import { InventoryProductConfigModal } from './inventory/InventoryProductConfigModal';
@@ -59,11 +62,15 @@ type InventoryTabId =
   | 'history';
 
 interface InventoryViewProps {
+  workspaceId?: string;
   establishmentName: string;
   products: ProductRecord[];
   inventory: InventoryDataBundle;
   canWrite: boolean;
   isLoading: boolean;
+  onSaveAdegaIntegratedProduct?: (
+    input: AdegaIntegratedProductInput,
+  ) => Promise<AdegaIntegratedProductResult>;
   onRecordMovement: (
     input: RecordInventoryMovementInput,
   ) => Promise<{ movementId: string; newBalance: number }>;
@@ -136,11 +143,13 @@ function getPurchaseStatusTextClass(status: PurchaseOrderStatus): string {
 }
 
 export function InventoryView({
+  workspaceId = '',
   establishmentName,
   products,
   inventory,
   canWrite,
   isLoading,
+  onSaveAdegaIntegratedProduct,
   onRecordMovement,
   onSaveProductConfig,
   onSavePackagingConversion,
@@ -161,7 +170,7 @@ export function InventoryView({
   // Filtros de Produtos & Saldos
   const [balanceSearch, setBalanceSearch] = useState('');
   const [balanceCategory, setBalanceCategory] = useState('');
-  const [balanceStatus, setBalanceStatus] = useState<InventoryStockStatus | ''>('');
+  const [balanceStatus, setBalanceStatus] = useState<InventoryStockStatus | 'untracked' | ''>('');
 
   // Filtros de Compras
   const [purchaseStatusFilter, setPurchaseStatusFilter] = useState<PurchaseOrderStatus | ''>('');
@@ -183,6 +192,8 @@ export function InventoryView({
     productId?: string;
   }>({ open: false, mode: 'in' });
   const [configProduct, setConfigProduct] = useState<ProductRecord | null>(null);
+  const [integratedModalOpen, setIntegratedModalOpen] = useState(false);
+  const [editingIntegratedProduct, setEditingIntegratedProduct] = useState<ProductRecord | null>(null);
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
   const [receiveOrder, setReceiveOrder] = useState<PurchaseOrderRecord | null>(null);
 
@@ -217,6 +228,7 @@ export function InventoryView({
       inventoryRows
         .filter(
           (r) =>
+            r.trackStock &&
             r.product.active &&
             (r.status === 'out_of_stock' ||
               r.status === 'low' ||
@@ -231,7 +243,11 @@ export function InventoryView({
     return inventoryRows
       .filter((row) => {
         if (balanceCategory && row.product.category !== balanceCategory) return false;
-        if (balanceStatus && row.status !== balanceStatus) return false;
+        if (balanceStatus === 'untracked') {
+          if (row.trackStock) return false;
+        } else if (balanceStatus) {
+          if (!row.trackStock || row.status !== balanceStatus) return false;
+        }
         if (q) {
           const hay = [
             row.product.name,
@@ -330,12 +346,25 @@ export function InventoryView({
 
         {canWrite && (
           <div className="flex flex-wrap items-center gap-2">
+            {onSaveAdegaIntegratedProduct && workspaceId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingIntegratedProduct(null);
+                  setIntegratedModalOpen(true);
+                }}
+                className="mgw-btn-primary min-h-[42px] px-4 flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Novo Produto
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setMovementModal({ open: true, mode: 'in' })}
-              className="mgw-btn-primary min-h-[42px] px-4 flex items-center gap-1.5 cursor-pointer"
+              className={`${onSaveAdegaIntegratedProduct && workspaceId ? 'mgw-btn-secondary' : 'mgw-btn-primary'} min-h-[42px] px-4 flex items-center gap-1.5 cursor-pointer`}
             >
-              <ArrowUpCircle className="w-4 h-4" />
+              <ArrowUpCircle className={`w-4 h-4 ${onSaveAdegaIntegratedProduct && workspaceId ? 'text-[#16A36A]' : ''}`} />
               Nova Entrada
             </button>
             <button
@@ -596,7 +625,9 @@ export function InventoryView({
             <select
               value={balanceStatus}
               onChange={(e) =>
-                setBalanceStatus(e.target.value as InventoryStockStatus | '')
+                setBalanceStatus(
+                  e.target.value as InventoryStockStatus | 'untracked' | '',
+                )
               }
               className="mgw-input"
             >
@@ -605,6 +636,7 @@ export function InventoryView({
               <option value="low">Estoque baixo</option>
               <option value="near_minimum">Próximo do mínimo</option>
               <option value="normal">Normal</option>
+              <option value="untracked">Sem controle de estoque</option>
             </select>
           </div>
 
@@ -652,59 +684,76 @@ export function InventoryView({
                             </p>
                           </td>
                           <td className="py-3 px-3 text-right font-mono font-bold text-[#172033] tabular-nums">
-                            {formatStockQty(row.availableQty, baseUnit)}
+                            {row.trackStock ? formatStockQty(row.availableQty, baseUnit) : '—'}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-[#778094] tabular-nums">
-                            {formatStockQty(row.reservedQty, baseUnit)}
+                            {row.trackStock ? formatStockQty(row.reservedQty, baseUnit) : '—'}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-[#778094] tabular-nums">
-                            {formatStockQty(row.minStockQty, baseUnit)}
+                            {row.trackStock ? formatStockQty(row.minStockQty, baseUnit) : '—'}
                           </td>
                           <td className="py-3 px-3 text-right font-mono text-[#172033] tabular-nums">
                             {formatCurrencyBRL(row.averageUnitCost)}
                           </td>
                           <td className="py-3 px-3 text-right font-mono font-semibold text-[#172033] tabular-nums">
-                            {formatCurrencyBRL(row.estimatedTotalValue)}
+                            {row.trackStock ? formatCurrencyBRL(row.estimatedTotalValue) : '—'}
                           </td>
                           <td className="py-3 px-3">
-                            <span
-                              className={`font-semibold ${getStockStatusTextClass(row.status)}`}
-                            >
-                              {STOCK_STATUS_LABELS[row.status]}
-                            </span>
+                            {row.trackStock ? (
+                              <span
+                                className={`font-semibold ${getStockStatusTextClass(row.status)}`}
+                              >
+                                {STOCK_STATUS_LABELS[row.status]}
+                              </span>
+                            ) : (
+                              <span className="font-semibold text-[#778094]">
+                                Sem controle
+                              </span>
+                            )}
                           </td>
                           {canWrite && (
                             <td className="py-3 px-4 text-right">
                               <div className="inline-flex items-center gap-1.5">
+                                {row.trackStock && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMovementModal({
+                                          open: true,
+                                          mode: 'in',
+                                          productId: row.product.id,
+                                        })
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg border border-[#E8EAF0] bg-white hover:bg-[#ECFDF5] text-[#16A36A] font-semibold cursor-pointer"
+                                    >
+                                      +Entrada
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setMovementModal({
+                                          open: true,
+                                          mode: 'out',
+                                          productId: row.product.id,
+                                        })
+                                      }
+                                      className="px-2.5 py-1.5 rounded-lg border border-[#E8EAF0] bg-white hover:bg-[#FEF2F2] text-[#E35D62] font-semibold cursor-pointer"
+                                    >
+                                      -Saída
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setMovementModal({
-                                      open: true,
-                                      mode: 'in',
-                                      productId: row.product.id,
-                                    })
-                                  }
-                                  className="px-2.5 py-1.5 rounded-lg border border-[#E8EAF0] bg-white hover:bg-[#ECFDF5] text-[#16A36A] font-semibold cursor-pointer"
-                                >
-                                  +Entrada
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    setMovementModal({
-                                      open: true,
-                                      mode: 'out',
-                                      productId: row.product.id,
-                                    })
-                                  }
-                                  className="px-2.5 py-1.5 rounded-lg border border-[#E8EAF0] bg-white hover:bg-[#FEF2F2] text-[#E35D62] font-semibold cursor-pointer"
-                                >
-                                  -Saída
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfigProduct(row.product)}
+                                  onClick={() => {
+                                    if (!row.trackStock && onSaveAdegaIntegratedProduct && workspaceId) {
+                                      setEditingIntegratedProduct(row.product);
+                                      setIntegratedModalOpen(true);
+                                    } else {
+                                      setConfigProduct(row.product);
+                                    }
+                                  }}
                                   className="p-1.5 rounded-lg border border-[#E8EAF0] bg-white text-[#778094] hover:text-[#172033] cursor-pointer"
                                   aria-label={`Configurar ${row.product.name}`}
                                 >
@@ -733,28 +782,57 @@ export function InventoryView({
                           {[row.product.category, row.product.volumeValue && row.product.volumeUnit ? `${row.product.volumeValue} ${row.product.volumeUnit}` : null].filter(Boolean).join(' · ')}
                         </p>
                       </div>
-                      <span className={`text-xs font-semibold shrink-0 ${getStockStatusTextClass(row.status)}`}>
-                        {STOCK_STATUS_LABELS[row.status]}
-                      </span>
+                      {row.trackStock ? (
+                        <span className={`text-xs font-semibold shrink-0 ${getStockStatusTextClass(row.status)}`}>
+                          {STOCK_STATUS_LABELS[row.status]}
+                        </span>
+                      ) : (
+                        <span className="text-xs font-semibold shrink-0 text-[#778094]">
+                          Sem controle
+                        </span>
+                      )}
                     </div>
-                    <div className="rounded-xl bg-[#F5F6FA] p-3">
-                      <p className="text-[11px] text-[#778094]">Quantidade disponível</p>
-                      <p className="text-2xl font-extrabold text-[#172033] tabular-nums mt-0.5">
-                        {formatStockQty(row.availableQty, baseUnit)}
-                      </p>
-                      {row.reservedQty > 0 && <p className="text-[11px] text-[#778094] mt-1">Reservado: {formatStockQty(row.reservedQty, baseUnit)}</p>}
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div><p className="text-[#778094]">Valor em estoque</p><p className="font-semibold text-[#172033] mt-0.5">{formatCurrencyBRL(row.estimatedTotalValue)}</p></div>
-                      <div><p className="text-[#778094]">Estoque mínimo</p><p className="font-semibold text-[#172033] mt-0.5">{formatStockQty(row.minStockQty, baseUnit)}</p></div>
-                    </div>
-                    {canWrite && <div className="grid grid-cols-2 gap-2 pt-1">
-                      <button type="button" onClick={() => setMovementModal({ open: true, mode: 'in', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#BBE8D3] bg-[#ECFDF5] text-[#138653] font-bold text-sm cursor-pointer">+ Adicionar</button>
-                      <button type="button" onClick={() => setMovementModal({ open: true, mode: 'out', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#D14E55] font-bold text-sm cursor-pointer">− Retirar</button>
-                    </div>}
+                    {row.trackStock ? (
+                      <>
+                        <div className="rounded-xl bg-[#F5F6FA] p-3">
+                          <p className="text-[11px] text-[#778094]">Quantidade disponível</p>
+                          <p className="text-2xl font-extrabold text-[#172033] tabular-nums mt-0.5">
+                            {formatStockQty(row.availableQty, baseUnit)}
+                          </p>
+                          {row.reservedQty > 0 && <p className="text-[11px] text-[#778094] mt-1">Reservado: {formatStockQty(row.reservedQty, baseUnit)}</p>}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2 text-xs">
+                          <div><p className="text-[#778094]">Valor em estoque</p><p className="font-semibold text-[#172033] mt-0.5">{formatCurrencyBRL(row.estimatedTotalValue)}</p></div>
+                          <div><p className="text-[#778094]">Estoque mínimo</p><p className="font-semibold text-[#172033] mt-0.5">{formatStockQty(row.minStockQty, baseUnit)}</p></div>
+                        </div>
+                        {canWrite && <div className="grid grid-cols-2 gap-2 pt-1">
+                          <button type="button" onClick={() => setMovementModal({ open: true, mode: 'in', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#BBE8D3] bg-[#ECFDF5] text-[#138653] font-bold text-sm cursor-pointer">+ Adicionar</button>
+                          <button type="button" onClick={() => setMovementModal({ open: true, mode: 'out', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#D14E55] font-bold text-sm cursor-pointer">− Retirar</button>
+                        </div>}
+                      </>
+                    ) : (
+                      <div className="rounded-xl bg-[#F5F6FA] p-3 text-xs text-[#778094]">
+                        Produto sem controle de estoque. Disponível para venda no Cardápio Digital e PDV sem bloqueios.
+                      </div>
+                    )}
                     <div className="flex items-center justify-between border-t border-[#E8EAF0] pt-2">
                       <span className="text-[11px] text-[#778094]">Custo médio: {formatCurrencyBRL(row.averageUnitCost)}</span>
-                      {canWrite && <button type="button" onClick={() => setConfigProduct(row.product)} className="text-xs font-semibold text-[#8A6500] underline cursor-pointer">Configurar estoque</button>}
+                      {canWrite && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!row.trackStock && onSaveAdegaIntegratedProduct && workspaceId) {
+                              setEditingIntegratedProduct(row.product);
+                              setIntegratedModalOpen(true);
+                            } else {
+                              setConfigProduct(row.product);
+                            }
+                          }}
+                          className="text-xs font-semibold text-[#8A6500] underline cursor-pointer"
+                        >
+                          Configurar estoque
+                        </button>
+                      )}
                     </div>
                   </article>
                 );
@@ -1241,6 +1319,26 @@ export function InventoryView({
           await onReceivePurchaseItems(poId, items, notes, idempotencyKey);
         }}
       />
+
+      {onSaveAdegaIntegratedProduct && workspaceId && (
+        <AdegaIntegratedProductModal
+          open={integratedModalOpen}
+          workspaceId={workspaceId}
+          editingProduct={editingIntegratedProduct}
+          existingProducts={products}
+          selectableCategories={categories}
+          inventoryBalances={inventory.balances}
+          packagingConversions={inventory.packagingConversions}
+          suppliers={inventory.suppliers}
+          productSuppliers={inventory.productSuppliers}
+          onSaveIntegratedProduct={onSaveAdegaIntegratedProduct}
+          onRecordInventoryMovement={onRecordMovement}
+          onClose={() => {
+            setIntegratedModalOpen(false);
+            setEditingIntegratedProduct(null);
+          }}
+        />
+      )}
     </div>
   );
 }

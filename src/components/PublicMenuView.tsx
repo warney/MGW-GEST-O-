@@ -577,7 +577,12 @@ export function PublicMenuView({
     option: PublicProductSaleOption,
     qtyToAdd = 1,
   ): { allowed: boolean; message?: string } {
-    if (!isAdega || typeof product.availableQty !== 'number' || product.allowNegativeStock) {
+    if (
+      !isAdega ||
+      product.trackStock === false ||
+      typeof product.availableQty !== 'number' ||
+      product.allowNegativeStock
+    ) {
       return { allowed: true };
     }
     const pendingDemand = cartSummary.productDemandById[product.id] ?? 0;
@@ -615,7 +620,12 @@ export function PublicMenuView({
     if (combo.components && combo.components.length > 0) {
       for (const comp of combo.components) {
         const prod = productById.get(comp.productId);
-        if (!prod || typeof prod.availableQty !== 'number' || prod.allowNegativeStock) {
+        if (
+          !prod ||
+          prod.trackStock === false ||
+          typeof prod.availableQty !== 'number' ||
+          prod.allowNegativeStock
+        ) {
           continue;
         }
         const perUnitBase =

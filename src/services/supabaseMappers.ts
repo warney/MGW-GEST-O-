@@ -127,6 +127,7 @@ import {
   MAX_PRODUCT_VOLUME_VALUE,
   MAX_UNITS_PER_PACKAGE,
   normalizeBarcodeInput,
+  normalizeExpiryDateInput,
   normalizePackageType,
   normalizeSaleUnit,
   normalizeVolumeUnit,
@@ -201,6 +202,8 @@ export interface SupabaseProductRow {
   sale_unit?: string | null;
   package_type?: string | null;
   units_per_package?: number | string | null;
+  track_stock?: boolean | null;
+  expiry_date?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -709,12 +712,14 @@ export function mapProductRow(row: SupabaseProductRow): ProductRecord {
   if (row.package_type !== undefined && row.package_type !== null) {
     record.packageType = normalizePackageType(row.package_type);
   }
-  if (
-    rawUnitsPerPkg !== undefined &&
-    Number.isInteger(rawUnitsPerPkg) &&
-    rawUnitsPerPkg >= 1
-  ) {
+  if (row.units_per_package !== undefined && rawUnitsPerPkg !== undefined && Number.isInteger(rawUnitsPerPkg) && rawUnitsPerPkg >= 1) {
     record.unitsPerPackage = rawUnitsPerPkg;
+  }
+  if (row.track_stock !== undefined && row.track_stock !== null) {
+    record.trackStock = Boolean(row.track_stock);
+  }
+  if (row.expiry_date !== undefined) {
+    record.expiryDate = row.expiry_date ? String(row.expiry_date).slice(0, 10) : null;
   }
 
   return record;
@@ -967,6 +972,8 @@ export function buildProductPayloadForSupabase(input: ProductInput): {
   sale_unit?: ProductSaleUnit;
   package_type?: ProductPackageType;
   units_per_package?: number;
+  track_stock?: boolean;
+  expiry_date?: string | null;
 } {
   const name = input.name.trim().slice(0, 80);
   const rawPrice = Number(input.unitPrice);
@@ -1047,6 +1054,20 @@ export function buildProductPayloadForSupabase(input: ProductInput): {
       throw new Error('Unidades por embalagem deve ser um número inteiro maior ou igual a 1.');
     }
     basePayload.units_per_package = units;
+  }
+  if (input.trackStock !== undefined) {
+    basePayload.track_stock = input.trackStock !== false;
+  }
+  if (input.expiryDate !== undefined) {
+    if (input.expiryDate === null || String(input.expiryDate).trim() === '') {
+      basePayload.expiry_date = null;
+    } else {
+      const cleanExpiry = normalizeExpiryDateInput(String(input.expiryDate));
+      if (!cleanExpiry) {
+        throw new Error('Informe uma data de validade válida (AAAA-MM-DD).');
+      }
+      basePayload.expiry_date = cleanExpiry;
+    }
   }
 
   return basePayload;
@@ -1729,14 +1750,19 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
             if (typeof p.volumeUnit === 'string' && ['ml', 'l', 'g', 'kg', 'un'].includes(p.volumeUnit)) {
               product.volumeUnit = p.volumeUnit as ProductVolumeUnit;
             }
-            if (typeof p.saleUnit === 'string' && ['unidade', 'garrafa', 'lata', 'pacote', 'caixa', 'fardo'].includes(p.saleUnit)) {
-              product.saleUnit = p.saleUnit as ProductSaleUnit;
+            if (typeof p.saleUnit === 'string' && p.saleUnit.trim()) {
+              product.saleUnit = normalizeSaleUnit(p.saleUnit);
             }
             if (typeof p.packageType === 'string' && ['individual', 'pacote', 'caixa', 'fardo'].includes(p.packageType)) {
               product.packageType = p.packageType as ProductPackageType;
             }
             if (p.unitsPerPackage !== undefined) {
               product.unitsPerPackage = Math.max(1, Math.trunc(Number(p.unitsPerPackage) || 1));
+            }
+            if (typeof p.trackStock === 'boolean') {
+              product.trackStock = p.trackStock;
+            } else if (typeof p.track_stock === 'boolean') {
+              product.trackStock = p.track_stock;
             }
             if (p.availableQty !== undefined) {
               product.availableQty = Math.round((Number(p.availableQty) || 0) * 1000) / 1000;
@@ -1747,17 +1773,19 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
             if (Array.isArray(p.packagingOptions)) {
               product.packagingOptions = p.packagingOptions
                 .filter((opt): opt is Record<string, unknown> => Boolean(opt && typeof opt === 'object'))
-                .map((opt): PublicCatalogPackagingOption => ({
-                  id: String(opt.id || ''),
-                  packageLabel: String(opt.packageLabel ?? opt.package_label ?? '').trim(),
-                  packageType: (typeof (opt.packageType ?? opt.package_type) === 'string'
-                    && ['unidade', 'garrafa', 'lata', 'pacote', 'caixa', 'fardo'].includes(String(opt.packageType ?? opt.package_type))
-                    ? String(opt.packageType ?? opt.package_type)
-                    : 'caixa') as ProductSaleUnit,
-                  factorToBase: Math.max(0.001, Math.round((Number(opt.factorToBase ?? opt.factor_to_base) || 1) * 1000) / 1000),
-                  salePrice: opt.salePrice === null || opt.salePrice === undefined ? null : roundCurrency(Math.max(0, Number(opt.salePrice) || 0)),
-                  active: opt.active !== false,
-                }))
+                .map((opt): PublicCatalogPackagingOption => {
+                  const rawPkgType = opt.packageType ?? opt.package_type;
+                  return {
+                    id: String(opt.id || ''),
+                    packageLabel: String(opt.packageLabel ?? opt.package_label ?? '').trim(),
+                    packageType: typeof rawPkgType === 'string' && rawPkgType.trim()
+                      ? normalizeSaleUnit(rawPkgType)
+                      : 'caixa',
+                    factorToBase: Math.max(0.001, Math.round((Number(opt.factorToBase ?? opt.factor_to_base) || 1) * 1000) / 1000),
+                    salePrice: opt.salePrice === null || opt.salePrice === undefined ? null : roundCurrency(Math.max(0, Number(opt.salePrice) || 0)),
+                    active: opt.active !== false,
+                  };
+                })
                 .filter((opt) => opt.id && opt.packageLabel && opt.active);
             }
           }
@@ -2791,7 +2819,8 @@ export function mapInventoryMovementRow(
     rawType === 'return_in' ||
     rawType === 'combo_consumption' ||
     rawType === 'sale_exit' ||
-    rawType === 'sale_return'
+    rawType === 'sale_return' ||
+    rawType === 'initial_stock'
       ? rawType
       : 'manual_entry';
 
@@ -2806,7 +2835,8 @@ export function mapInventoryMovementRow(
     rawOrigin === 'return' ||
     rawOrigin === 'combo_consumption' ||
     rawOrigin === 'sale' ||
-    rawOrigin === 'online_order'
+    rawOrigin === 'online_order' ||
+    rawOrigin === 'initial_stock'
       ? rawOrigin
       : 'manual';
 

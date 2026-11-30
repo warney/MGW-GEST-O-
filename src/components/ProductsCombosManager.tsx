@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getSupabaseClient } from '../lib/supabase';
 import {
   AlertCircle,
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronDown,
   FolderOpen,
@@ -21,9 +23,12 @@ import {
   Tag,
   Trash2,
 } from 'lucide-react';
+import { demoMutations, isDemoSandboxActive } from '../services/demoSandbox';
 import { deleteTenantMenuImage } from '../services/storageService';
 import { normalizeBusinessSegment } from '../services/segmentEngine';
 import type {
+  AdegaIntegratedProductInput,
+  AdegaIntegratedProductResult,
   ComboInput,
   ComboProductItem,
   ComboRecord,
@@ -34,6 +39,9 @@ import type {
   ProductPackageType,
   ProductRecord,
   ProductSaleUnit,
+  ProductSupplierLinkRecord,
+  RecordInventoryMovementInput,
+  SupplierRecord,
 } from '../types/finance';
 import type { BusinessSegment } from '../types/segments';
 import {
@@ -80,6 +88,8 @@ import {
   ProductFormModal,
 } from './CatalogModals';
 import { AdegaComboFormModal } from './combos/AdegaComboFormModal';
+import { AdegaFirstSetupFlow } from './adega/AdegaFirstSetupFlow';
+import { AdegaIntegratedProductModal } from './adega/AdegaIntegratedProductModal';
 
 interface ProductsCombosManagerProps {
   workspaceId: string;
@@ -89,11 +99,22 @@ interface ProductsCombosManagerProps {
   defaultXSaladaPrice: number;
   inventoryBalances?: InventoryBalanceRecord[];
   packagingConversions?: InventoryPackagingConversionRecord[];
+  suppliers?: SupplierRecord[];
+  productSuppliers?: ProductSupplierLinkRecord[];
   onCreateProduct: (input: ProductInput) => Promise<string>;
   onUpdateProduct: (productId: string, input: ProductInput) => Promise<void>;
   onCreateCombo: (input: ComboInput) => Promise<string>;
   onUpdateCombo: (comboId: string, input: ComboInput) => Promise<void>;
   onSaveAdegaCombo?: (input: ComboInput, editingComboId?: string) => Promise<string>;
+  onSaveAdegaIntegratedProduct?: (
+    input: AdegaIntegratedProductInput,
+  ) => Promise<AdegaIntegratedProductResult>;
+  onReorderProductCategories?: (orderedIds: string[]) => Promise<void>;
+  onRecordInventoryMovement?: (
+    input: RecordInventoryMovementInput,
+  ) => Promise<{ movementId: string; newBalance: number }>;
+  firstSetupDismissed?: boolean;
+  onDismissFirstSetup?: () => void;
   onSeedCatalog: () => Promise<void>;
   isLoading?: boolean;
 }
@@ -106,17 +127,25 @@ export function ProductsCombosManager({
   defaultXSaladaPrice,
   inventoryBalances = [],
   packagingConversions = [],
+  suppliers = [],
+  productSuppliers = [],
   onCreateProduct,
   onUpdateProduct,
   onCreateCombo,
   onUpdateCombo,
   onSaveAdegaCombo,
+  onSaveAdegaIntegratedProduct,
+  onReorderProductCategories,
+  onRecordInventoryMovement,
+  firstSetupDismissed = false,
+  onDismissFirstSetup,
   onSeedCatalog,
   isLoading = false,
 }: ProductsCombosManagerProps) {
   const effectiveWorkspaceId = workspaceId || 'mgw_lanches';
   const resolvedSegment = normalizeBusinessSegment(businessSegment);
   const isAdega = resolvedSegment === 'adega';
+  const useAdegaIntegratedFlow = isAdega && Boolean(onSaveAdegaIntegratedProduct);
 
   const [sectionTab, setSectionTab] = useState<CatalogSectionTab>('products');
   const [feedback, setFeedback] = useState<{
@@ -189,6 +218,9 @@ export function ProductsCombosManager({
   const [productModalError, setProductModalError] = useState<string | null>(
     null,
   );
+  const [integratedInitialCategory, setIntegratedInitialCategory] = useState<
+    string | undefined
+  >(undefined);
   const [brokenProductImages, setBrokenProductImages] = useState<
     Record<string, boolean>
   >({});
@@ -281,6 +313,21 @@ export function ProductsCombosManager({
     setLoadingCatalog(true);
     setCatalogError(null);
     try {
+      if (isDemoSandboxActive()) {
+        const demoCats = demoMutations.getProductCategories();
+        setRawCategories(
+          demoCats.map((c) => ({
+            id: c.id,
+            name: c.name,
+            sort_order: c.sortOrder,
+            active: c.active,
+          })),
+        );
+        setAddonGroups([]);
+        setAddonGroupRules({});
+        return;
+      }
+
       const supabase = getSupabaseClient();
       const [catsRes, groupsRes, linksRes] = await Promise.all([
         supabase
@@ -458,8 +505,17 @@ export function ProductsCombosManager({
   );
 
   // ---------------- PRODUCT HANDLERS ----------------
-  function openNewProduct() {
+  function openNewProduct(initialCat?: string) {
     setEditingProduct(null);
+    setIntegratedInitialCategory(
+      typeof initialCat === 'string' && initialCat.trim()
+        ? initialCat.trim()
+        : undefined,
+    );
+    if (useAdegaIntegratedFlow) {
+      setProductFormOpen(true);
+      return;
+    }
     setDraftProductId(generateDraftEntityId('prod'));
     setProdName('');
     setProdCategory(
@@ -490,6 +546,11 @@ export function ProductsCombosManager({
 
   function openEditProduct(p: ProductRecord) {
     setEditingProduct(p);
+    setIntegratedInitialCategory(undefined);
+    if (useAdegaIntegratedFlow) {
+      setProductFormOpen(true);
+      return;
+    }
     setDraftProductId(p.id);
     setProdName(p.name);
     setProdCategory(p.category);
@@ -1077,6 +1138,36 @@ export function ProductsCombosManager({
     }
   }
 
+  async function handleMovePersistedCategory(
+    categoryId: string,
+    direction: 'up' | 'down',
+  ) {
+    if (!onReorderProductCategories || catalogBusy) return;
+    const persisted = categories.filter((c) => Boolean(c.id));
+    const idx = persisted.findIndex((c) => c.id === categoryId);
+    if (idx < 0) return;
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (targetIdx < 0 || targetIdx >= persisted.length) return;
+
+    const nextIds = persisted.map((c) => c.id as string);
+    const [moved] = nextIds.splice(idx, 1);
+    nextIds.splice(targetIdx, 0, moved);
+
+    setCatalogBusy(true);
+    try {
+      await onReorderProductCategories(nextIds);
+      await refreshCustomCatalog();
+      showNotice('Ordem das categorias atualizada.');
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : 'Erro ao reordenar categorias.',
+        'err',
+      );
+    } finally {
+      setCatalogBusy(false);
+    }
+  }
+
   // ---------------- ADDON GROUP & OPTION HANDLERS ----------------
   function openNewAddonGroupModal() {
     setEditingAddonGroup(null);
@@ -1403,7 +1494,7 @@ export function ProductsCombosManager({
         return (
           <button
             type="button"
-            onClick={openNewProduct}
+            onClick={() => openNewProduct()}
             className="mgw-btn-primary whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" aria-hidden="true" />
@@ -1712,29 +1803,36 @@ export function ProductsCombosManager({
           </div>
 
           {products.length === 0 ? (
-            <div className="bg-white border border-[#E8EAF0] rounded-2xl p-10 text-center space-y-3 shadow-[0_2px_8px_rgba(23,32,51,0.04)]">
-              <div className="w-12 h-12 rounded-2xl bg-[#F7F8FC] border border-[#E8EAF0] text-[#778094] flex items-center justify-center mx-auto">
-                <PackagePlus className="w-5 h-5" />
+            useAdegaIntegratedFlow && !firstSetupDismissed ? (
+              <AdegaFirstSetupFlow
+                onStartProduct={(initialCat) => openNewProduct(initialCat)}
+                onDismiss={() => onDismissFirstSetup?.()}
+              />
+            ) : (
+              <div className="bg-white border border-[#E8EAF0] rounded-2xl p-10 text-center space-y-3 shadow-[0_2px_8px_rgba(23,32,51,0.04)]">
+                <div className="w-12 h-12 rounded-2xl bg-[#F7F8FC] border border-[#E8EAF0] text-[#778094] flex items-center justify-center mx-auto">
+                  <PackagePlus className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="text-sm font-bold text-[#172033]">
+                    Nenhum produto cadastrado ainda.
+                  </p>
+                  <p className="text-xs text-[#778094] max-w-md mx-auto">
+                    {isAdega
+                      ? 'Cadastre suas bebidas, destilados, gelo e conveniências em um só lugar: cardápio e estoque ficam sincronizados.'
+                      : 'Cadastre seus lanches, pastéis e bebidas para utilizá-los nas vendas, combos e no cardápio digital.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openNewProduct()}
+                  className="mgw-btn-primary inline-flex"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Cadastrar primeiro produto</span>
+                </button>
               </div>
-              <div className="space-y-1">
-                <p className="text-sm font-bold text-[#172033]">
-                  Nenhum produto cadastrado ainda.
-                </p>
-                <p className="text-xs text-[#778094] max-w-md mx-auto">
-                  {isAdega
-                    ? 'Cadastre suas bebidas, destilados, gelo e conveniências com custo, margem, volume e código de barras.'
-                    : 'Cadastre seus lanches, pastéis e bebidas para utilizá-los nas vendas, combos e no cardápio digital.'}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={openNewProduct}
-                className="mgw-btn-primary inline-flex"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Cadastrar primeiro produto</span>
-              </button>
-            </div>
+            )
           ) : filteredProducts.length === 0 ? (
             <div className="bg-white border border-[#E8EAF0] rounded-2xl p-8 text-center space-y-2.5 shadow-[0_2px_8px_rgba(23,32,51,0.04)]">
               <p className="text-sm font-bold text-[#172033]">
@@ -1813,6 +1911,14 @@ export function ProductsCombosManager({
                           >
                             {p.active ? 'Disponível' : 'Inativo'}
                           </span>
+                          {isAdega && p.trackStock === false && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-medium text-[#778094]">
+                                Sem controle de estoque
+                              </span>
+                            </>
+                          )}
                           {linkedGroupsCount > 0 && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -2376,6 +2482,39 @@ export function ProductsCombosManager({
                   </div>
 
                   <div className="pt-3 border-t border-[#E8EAF0] flex flex-wrap items-center justify-end gap-1.5">
+                    {isAdega &&
+                      onReorderProductCategories &&
+                      !categorySearch.trim() &&
+                      cat.id && (() => {
+                        const persistedCats = categories.filter((c) => Boolean(c.id));
+                        const persistedIdx = persistedCats.findIndex((c) => c.id === cat.id);
+                        if (persistedCats.length <= 1 || persistedIdx < 0) return null;
+                        return (
+                          <div className="inline-flex items-center gap-1 mr-auto">
+                            <button
+                              type="button"
+                              disabled={catalogBusy || persistedIdx === 0}
+                              onClick={() => void handleMovePersistedCategory(cat.id!, 'up')}
+                              aria-label={`Mover categoria ${cat.name} para cima`}
+                              title="Mover para cima"
+                              className="w-8 h-[34px] rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] text-[#778094] hover:text-[#172033] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={catalogBusy || persistedIdx === persistedCats.length - 1}
+                              onClick={() => void handleMovePersistedCategory(cat.id!, 'down')}
+                              aria-label={`Mover categoria ${cat.name} para baixo`}
+                              title="Mover para baixo"
+                              className="w-8 h-[34px] rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] text-[#778094] hover:text-[#172033] flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })()}
+
                     <button
                       type="button"
                       disabled={catalogBusy}
@@ -2801,76 +2940,102 @@ export function ProductsCombosManager({
         </div>
       )}
 
-      {/* ==================== MODAIS DE ETAPA 5 ==================== */}
-      <ProductFormModal
-        open={productFormOpen}
-        businessSegment={resolvedSegment}
-        editingProduct={editingProduct}
-        draftProductId={draftProductId}
-        workspaceId={effectiveWorkspaceId}
-        prodName={prodName}
-        onProdNameChange={setProdName}
-        prodCategory={prodCategory}
-        onProdCategoryChange={setProdCategory}
-        selectableCategories={selectableCategoryNames}
-        prodPrice={prodPrice}
-        onProdPriceChange={setProdPrice}
-        prodCountsXSalada={prodCountsXSalada}
-        onProdCountsXSaladaChange={setProdCountsXSalada}
-        prodActive={prodActive}
-        onProdActiveChange={setProdActive}
-        prodImageUrl={prodImageUrl}
-        prodImagePath={prodImagePath}
-        onProdImageChange={({ url, path }) => {
-          setProdImageUrl(url);
-          setProdImagePath(path);
-        }}
-        uploadingImage={uploadingProdImage}
-        onUploadingImageChange={setUploadingProdImage}
-        addonGroups={addonGroups}
-        selectedAddonGroupIds={selectedAddonGroupIds}
-        onToggleAddonGroupId={(groupId, checked) =>
-          setSelectedAddonGroupIds((prev) =>
-            checked ? [...prev, groupId] : prev.filter((id) => id !== groupId),
-          )
-        }
-        saving={savingProduct}
-        errorMessage={productModalError}
-        onClose={() => {
-          setProductFormOpen(false);
-          setEditingProduct(null);
-          setProductModalError(null);
-        }}
-        onSubmit={(e) => void handleSaveProduct(e)}
-        prodDescription={prodDescription}
-        onProdDescriptionChange={setProdDescription}
-        prodInternalCode={prodInternalCode}
-        onProdInternalCodeChange={setProdInternalCode}
-        prodCostPrice={prodCostPrice}
-        onProdCostPriceChange={setProdCostPrice}
-        prodBrand={prodBrand}
-        onProdBrandChange={setProdBrand}
-        availableBrands={availableBrands}
-        prodNotes={prodNotes}
-        onProdNotesChange={setProdNotes}
-        prodBarcode={prodBarcode}
-        onProdBarcodeChange={setProdBarcode}
-        barcodeDuplicateProductName={barcodeDuplicateProduct?.name ?? null}
-        prodVolumeValue={prodVolumeValue}
-        onProdVolumeValueChange={setProdVolumeValue}
-        prodVolumeUnit={prodVolumeUnit}
-        onProdVolumeUnitChange={setProdVolumeUnit}
-        prodSaleUnit={prodSaleUnit}
-        onProdSaleUnitChange={setProdSaleUnit}
-        prodPackageType={prodPackageType}
-        onProdPackageTypeChange={setProdPackageType}
-        prodUnitsPerPackage={prodUnitsPerPackage}
-        onProdUnitsPerPackageChange={setProdUnitsPerPackage}
-        cigarettePackagePrice={cigarettePackagePrice}
-        onCigarettePackagePriceChange={setCigarettePackagePrice}
-        cigaretteUnitsPerPackage={cigaretteUnitsPerPackage}
-        onCigaretteUnitsPerPackageChange={setCigaretteUnitsPerPackage}
-      />
+      {/* ==================== MODAIS DE ETAPA 5 / ADEGA INTEGRADA ==================== */}
+      {useAdegaIntegratedFlow && onSaveAdegaIntegratedProduct ? (
+        <AdegaIntegratedProductModal
+          open={productFormOpen}
+          workspaceId={effectiveWorkspaceId}
+          editingProduct={editingProduct}
+          initialCategory={integratedInitialCategory}
+          existingProducts={products}
+          selectableCategories={selectableCategoryNames}
+          inventoryBalances={inventoryBalances}
+          packagingConversions={packagingConversions}
+          suppliers={suppliers}
+          productSuppliers={productSuppliers}
+          onSaveIntegratedProduct={onSaveAdegaIntegratedProduct}
+          onRecordInventoryMovement={onRecordInventoryMovement}
+          onAfterSave={async () => {
+            await refreshCustomCatalog();
+          }}
+          onClose={() => {
+            setProductFormOpen(false);
+            setEditingProduct(null);
+            setIntegratedInitialCategory(undefined);
+            setProductModalError(null);
+          }}
+        />
+      ) : (
+        <ProductFormModal
+          open={productFormOpen}
+          businessSegment={resolvedSegment}
+          editingProduct={editingProduct}
+          draftProductId={draftProductId}
+          workspaceId={effectiveWorkspaceId}
+          prodName={prodName}
+          onProdNameChange={setProdName}
+          prodCategory={prodCategory}
+          onProdCategoryChange={setProdCategory}
+          selectableCategories={selectableCategoryNames}
+          prodPrice={prodPrice}
+          onProdPriceChange={setProdPrice}
+          prodCountsXSalada={prodCountsXSalada}
+          onProdCountsXSaladaChange={setProdCountsXSalada}
+          prodActive={prodActive}
+          onProdActiveChange={setProdActive}
+          prodImageUrl={prodImageUrl}
+          prodImagePath={prodImagePath}
+          onProdImageChange={({ url, path }) => {
+            setProdImageUrl(url);
+            setProdImagePath(path);
+          }}
+          uploadingImage={uploadingProdImage}
+          onUploadingImageChange={setUploadingProdImage}
+          addonGroups={addonGroups}
+          selectedAddonGroupIds={selectedAddonGroupIds}
+          onToggleAddonGroupId={(groupId, checked) =>
+            setSelectedAddonGroupIds((prev) =>
+              checked ? [...prev, groupId] : prev.filter((id) => id !== groupId),
+            )
+          }
+          saving={savingProduct}
+          errorMessage={productModalError}
+          onClose={() => {
+            setProductFormOpen(false);
+            setEditingProduct(null);
+            setProductModalError(null);
+          }}
+          onSubmit={(e) => void handleSaveProduct(e)}
+          prodDescription={prodDescription}
+          onProdDescriptionChange={setProdDescription}
+          prodInternalCode={prodInternalCode}
+          onProdInternalCodeChange={setProdInternalCode}
+          prodCostPrice={prodCostPrice}
+          onProdCostPriceChange={setProdCostPrice}
+          prodBrand={prodBrand}
+          onProdBrandChange={setProdBrand}
+          availableBrands={availableBrands}
+          prodNotes={prodNotes}
+          onProdNotesChange={setProdNotes}
+          prodBarcode={prodBarcode}
+          onProdBarcodeChange={setProdBarcode}
+          barcodeDuplicateProductName={barcodeDuplicateProduct?.name ?? null}
+          prodVolumeValue={prodVolumeValue}
+          onProdVolumeValueChange={setProdVolumeValue}
+          prodVolumeUnit={prodVolumeUnit}
+          onProdVolumeUnitChange={setProdVolumeUnit}
+          prodSaleUnit={prodSaleUnit}
+          onProdSaleUnitChange={setProdSaleUnit}
+          prodPackageType={prodPackageType}
+          onProdPackageTypeChange={setProdPackageType}
+          prodUnitsPerPackage={prodUnitsPerPackage}
+          onProdUnitsPerPackageChange={setProdUnitsPerPackage}
+          cigarettePackagePrice={cigarettePackagePrice}
+          onCigarettePackagePriceChange={setCigarettePackagePrice}
+          cigaretteUnitsPerPackage={cigaretteUnitsPerPackage}
+          onCigaretteUnitsPerPackageChange={setCigaretteUnitsPerPackage}
+        />
+      )}
 
       {isAdega ? (
         <AdegaComboFormModal

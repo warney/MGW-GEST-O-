@@ -7,7 +7,11 @@ import type {
 } from '../types/finance';
 import { roundCurrency } from './finance';
 import { roundQty } from './inventory';
-import { formatProductVolumeLabel, normalizeSaleUnit } from './universalProducts';
+import {
+  formatProductVolumeLabel,
+  formatSaleUnitLabel,
+  normalizeSaleUnit,
+} from './universalProducts';
 
 export const CUSTOMER_PROFILE_STORAGE_KEY = 'mgw_menu_customer_profile_v1';
 
@@ -563,9 +567,17 @@ const SALE_UNIT_TITLE_MAP: Record<string, string> = {
   unidade: 'Unidade',
   garrafa: 'Garrafa',
   lata: 'Lata',
+  long_neck: 'Long Neck',
+  carteira: 'Carteira',
   pacote: 'Pacote',
+  maco: 'Maço',
   caixa: 'Caixa',
   fardo: 'Fardo',
+  pacote_gelo: 'Pacote de Gelo',
+  kg: 'Kg',
+  g: 'g',
+  l: 'Litro',
+  ml: 'ml',
 };
 
 export function buildPublicProductSaleOptions(
@@ -584,7 +596,7 @@ export function buildPublicProductSaleOptions(
       conversionSource: 'base',
       packagingConversionId: null,
       unitLabel: baseUnitLabel,
-      displayLabel: SALE_UNIT_TITLE_MAP[baseUnitLabel] || baseUnitLabel,
+      displayLabel: SALE_UNIT_TITLE_MAP[baseUnitLabel] || formatSaleUnitLabel(baseUnitLabel),
       factorToBase: 1,
       unitPrice: basePrice,
     },
@@ -740,10 +752,14 @@ export interface AdegaProductStockPresentation {
 }
 
 export function getAdegaProductStockPresentation(
-  product: Pick<PublicCatalogProduct, 'availableQty' | 'allowNegativeStock'>,
+  product: Pick<PublicCatalogProduct, 'trackStock' | 'availableQty' | 'allowNegativeStock'>,
   pendingBaseDemand = 0,
 ): AdegaProductStockPresentation {
-  if (typeof product.availableQty !== 'number' || !Number.isFinite(product.availableQty)) {
+  if (
+    product.trackStock === false ||
+    typeof product.availableQty !== 'number' ||
+    !Number.isFinite(product.availableQty)
+  ) {
     return {
       tracksStock: false,
       availableQty: 0,

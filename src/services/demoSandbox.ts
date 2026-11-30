@@ -67,6 +67,8 @@ import type {
   AdegaSaleInput,
   AdegaSaleMutationResult,
   AdegaSaleReversalInput,
+  AdegaIntegratedProductInput,
+  AdegaIntegratedProductResult,
   SaleLineItemSnapshot,
   SaleStatus,
 } from '../types/finance';
@@ -122,6 +124,9 @@ import {
   findProductByBarcode,
   isValidBarcodeFormat,
   normalizeBarcodeInput,
+  normalizeExpiryDateInput,
+  normalizePackageType,
+  normalizeSaleUnit,
 } from '../utils/universalProducts';
 import {
   calculateSaleTotal,
@@ -170,6 +175,7 @@ interface DemoState {
   nextOrderSeq: number;
   tokensByHash: Record<string, string>;
   orderIdempotencyMap?: Record<string, string>;
+  integratedProductIdempotencyMap?: Record<string, AdegaIntegratedProductResult>;
 }
 
 const listeners = new Set<() => void>();
@@ -900,6 +906,7 @@ export const demoMutations = {
                   packageLabel: ipc.packageLabel,
                   packageType: ipc.packageType,
                   factorToBase: ipc.factorToBase,
+                  salePrice: ipc.salePrice ?? null,
                   active: ipc.active,
                 }));
 
@@ -918,6 +925,7 @@ export const demoMutations = {
               saleUnit: p.saleUnit || 'unidade',
               packageType: p.packageType || 'individual',
               unitsPerPackage: Math.max(1, p.unitsPerPackage || 1),
+              trackStock: p.trackStock !== false,
               availableQty: roundQty(bal?.availableQty ?? 0),
               allowNegativeStock: Boolean(bal?.allowNegativeStock),
               packagingOptions,
@@ -2666,6 +2674,8 @@ export const demoMutations = {
                 packageLabel: label,
                 packageType: input.packageType,
                 factorToBase: factor,
+                salePrice:
+                  input.salePrice !== undefined ? input.salePrice : c.salePrice ?? null,
                 isDefaultPurchase: Boolean(input.isDefaultPurchase),
                 active: input.active !== false,
                 updatedAtMs: now,
@@ -2681,6 +2691,7 @@ export const demoMutations = {
             packageLabel: label,
             packageType: input.packageType,
             factorToBase: factor,
+            salePrice: input.salePrice ?? null,
             isDefaultPurchase: Boolean(input.isDefaultPurchase),
             active: input.active !== false,
             createdAtMs: now,
@@ -3396,6 +3407,434 @@ export const demoMutations = {
       businessSegment: segment === 'adega' ? 'adega' : 'lanchonete',
     });
   },
+  getProductCategories(): ProductCategoryRecord[] {
+    const st = readDemoState();
+    return [...(st.productCategories || [])].sort(
+      (a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'),
+    );
+  },
+  reorderProductCategories(orderedIds: string[]): void {
+    const st = readDemoState();
+    const list = [...(st.productCategories || [])];
+    if (list.length === 0 || orderedIds.length === 0) return;
+    const orderMap = new Map<string, number>();
+    orderedIds.forEach((id, idx) => orderMap.set(id, idx));
+    let fallbackIdx = orderedIds.length;
+    const nextCategories = list
+      .map((cat) => {
+        const assigned = orderMap.get(cat.id);
+        return {
+          ...cat,
+          sortOrder: assigned !== undefined ? assigned : fallbackIdx++,
+        };
+      })
+      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'pt-BR'));
+    writeDemoState({
+      ...st,
+      productCategories: nextCategories,
+    });
+  },
+  saveAdegaIntegratedProduct(
+    input: AdegaIntegratedProductInput,
+    actorEmail = 'demo@mgw.com',
+  ): AdegaIntegratedProductResult {
+    const st = readDemoState();
+    if (st.businessSegment !== 'adega') {
+      throw new Error(
+        'Fluxo integrado de cadastro disponível apenas para estabelecimentos do segmento Adega.',
+      );
+    }
+
+    const now = Date.now();
+    const cleanName = String(input.name || '').trim().slice(0, 80);
+    if (!cleanName) {
+      throw new Error('Informe o nome do produto.');
+    }
+    const cleanCategory = String(input.category || '').trim().slice(0, 60);
+    if (!cleanCategory) {
+      throw new Error('Informe ou selecione uma categoria para o produto.');
+    }
+    const unitPrice = roundCurrency(Math.max(0, Number(input.unitPrice) || 0));
+    if (!Number.isFinite(Number(input.unitPrice)) || Number(input.unitPrice) < 0) {
+      throw new Error('Informe um preço de venda válido.');
+    }
+    const costPrice = roundCurrency(Math.max(0, Number(input.costPrice) || 0));
+    const cleanBarcode = normalizeBarcodeInput(input.barcode);
+    if (cleanBarcode !== null) {
+      if (!isValidBarcodeFormat(cleanBarcode)) {
+        throw new Error('Código de barras inválido. Use de 8 a 14 dígitos numéricos.');
+      }
+      const dup = findProductByBarcode(
+        st.products,
+        cleanBarcode,
+        input.productId || undefined,
+      );
+      if (dup) {
+        throw new Error(
+          `Este código de barras já está cadastrado em "${dup.name}" neste estabelecimento.`,
+        );
+      }
+    }
+
+    const cleanExpiry = input.expiryDate
+      ? normalizeExpiryDateInput(input.expiryDate)
+      : null;
+    if (input.expiryDate && !cleanExpiry) {
+      throw new Error('Informe uma data de validade válida (AAAA-MM-DD).');
+    }
+
+    const trackStock = input.trackStock !== false;
+    const saleUnit = normalizeSaleUnit(input.saleUnit);
+    const packageType = normalizePackageType(input.packageType);
+    const unitsPerPackage = Math.max(
+      1,
+      Math.min(1000, Math.trunc(Number(input.unitsPerPackage) || 1)),
+    );
+    const minStockQty = Math.max(0, roundQty(Number(input.minStockQty) || 0));
+    const allowNegativeStock = Boolean(input.allowNegativeStock);
+    const idemKey = String(input.idempotencyKey || '').trim().slice(0, 120);
+
+    // Idempotencia na criacao: evita duplicidade de produto ou saldo inicial em retries
+    if (!input.productId && idemKey) {
+      const existingResult = st.integratedProductIdempotencyMap?.[idemKey];
+      if (
+        existingResult &&
+        st.products.some((p) => p.id === existingResult.productId)
+      ) {
+        return existingResult;
+      }
+    }
+
+    // 1) Garantir categoria ativa no catalogo e Cardapio Digital
+    let nextCategories = [...(st.productCategories || [])];
+    const existingCatIdx = nextCategories.findIndex(
+      (c) => c.name.trim().toLowerCase() === cleanCategory.toLowerCase(),
+    );
+    let categoryId = '';
+    if (existingCatIdx >= 0) {
+      categoryId = nextCategories[existingCatIdx].id;
+      if (!nextCategories[existingCatIdx].active) {
+        nextCategories[existingCatIdx] = {
+          ...nextCategories[existingCatIdx],
+          active: true,
+        };
+      }
+    } else {
+      categoryId = `demo_cat_${now}_${Math.random().toString(36).slice(2, 6)}`;
+      const nextSort =
+        nextCategories.reduce((max, c) => Math.max(max, c.sortOrder), -1) + 1;
+      nextCategories.push({
+        id: categoryId,
+        name: cleanCategory,
+        sortOrder: nextSort,
+        active: true,
+      });
+    }
+
+    // 2) Upsert do produto + estoque inicial (somente na criacao)
+    let nextProducts = [...st.products];
+    let nextBalances = [...st.inventory.balances];
+    let nextMovements = [...st.inventory.movements];
+    let productId = input.productId ? String(input.productId).trim() : '';
+    let created = false;
+    let initialStockApplied = 0;
+    let movementId: string | null = null;
+
+    if (!productId) {
+      created = true;
+      productId = `demo_prod_${now}_${Math.random().toString(36).slice(2, 7)}`;
+      const newProduct: ProductRecord = {
+        id: productId,
+        ownerId: 'demo-owner',
+        name: cleanName,
+        category: cleanCategory,
+        unitPrice,
+        costPrice,
+        countsAsXSalada: false,
+        active: input.active !== false,
+        trackStock,
+        expiryDate: cleanExpiry,
+        imageUrl: (input.imageUrl || '').trim(),
+        imagePath: (input.imagePath || '').trim(),
+        description: (input.description || '').trim().slice(0, 400),
+        internalCode: (input.internalCode || '').trim().slice(0, 40) || null,
+        brand: (input.brand || '').trim().slice(0, 80),
+        notes: (input.notes || '').trim().slice(0, 400),
+        barcode: cleanBarcode,
+        volumeValue: input.volumeValue ?? null,
+        volumeUnit: input.volumeUnit ?? null,
+        saleUnit,
+        packageType,
+        unitsPerPackage,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      nextProducts = [...nextProducts, newProduct];
+
+      if (trackStock) {
+        const initInput = roundQty(Math.max(0, Number(input.initialStock) || 0));
+        const initFactor = roundQty(
+          Math.max(0.001, Number(input.initialStockUnitFactor) || 1),
+        );
+        initialStockApplied = roundQty(initInput * initFactor);
+        const initUnitLabel = (
+          input.initialStockUnitLabel ||
+          saleUnit ||
+          'unidade'
+        )
+          .trim()
+          .slice(0, 60);
+
+        nextBalances.push({
+          id: `demo_bal_${productId}`,
+          tenantId: 'demo-tenant',
+          productId,
+          availableQty: initialStockApplied,
+          reservedQty: 0,
+          minStockQty,
+          averageUnitCost: roundUnitCost(costPrice),
+          lastCostPrice: roundUnitCost(costPrice),
+          allowNegativeStock,
+          createdAtMs: now,
+          updatedAtMs: now,
+        });
+
+        if (initialStockApplied > 0) {
+          const movKey = `init:${productId}:${idemKey || 'create'}`.slice(0, 160);
+          const existingMov = nextMovements.find((m) => m.idempotencyKey === movKey);
+          if (existingMov) {
+            movementId = existingMov.id;
+          } else {
+            movementId = `demo_mov_init_${now}_${Math.random().toString(36).slice(2, 6)}`;
+            nextMovements = [
+              {
+                id: movementId,
+                tenantId: 'demo-tenant',
+                productId,
+                movementType: 'initial_stock',
+                direction: 'in',
+                inputQuantity: initInput,
+                inputUnit: initUnitLabel,
+                conversionFactorUsed: initFactor,
+                baseQuantity: initialStockApplied,
+                previousBalance: 0,
+                newBalance: initialStockApplied,
+                unitCost: roundUnitCost(costPrice),
+                totalCost: roundCurrency(initialStockApplied * costPrice),
+                previousAvgCost: roundUnitCost(costPrice),
+                newAvgCost: roundUnitCost(costPrice),
+                reason: `Estoque inicial no cadastro integrado: ${cleanName}`,
+                notes: '',
+                originType: 'initial_stock',
+                originId: productId,
+                supplierId: null,
+                packagingConversionId: null,
+                idempotencyKey: movKey,
+                actorUserId: 'demo-owner',
+                actorEmail,
+                createdAtMs: now,
+              },
+              ...nextMovements,
+            ];
+          }
+        }
+      }
+    } else {
+      const existingProd = nextProducts.find((p) => p.id === productId);
+      if (!existingProd) {
+        throw new Error('Produto não encontrado neste estabelecimento.');
+      }
+
+      nextProducts = nextProducts.map((p) =>
+        p.id === productId
+          ? {
+              ...p,
+              name: cleanName,
+              category: cleanCategory,
+              unitPrice,
+              costPrice,
+              countsAsXSalada: false,
+              active: input.active !== false,
+              trackStock,
+              expiryDate: cleanExpiry,
+              imageUrl:
+                input.imageUrl !== undefined ? input.imageUrl.trim() : p.imageUrl,
+              imagePath:
+                input.imagePath !== undefined ? input.imagePath.trim() : p.imagePath,
+              description: (input.description || '').trim().slice(0, 400),
+              internalCode: (input.internalCode || '').trim().slice(0, 40) || null,
+              brand: (input.brand || '').trim().slice(0, 80),
+              notes: (input.notes || '').trim().slice(0, 400),
+              barcode: cleanBarcode,
+              volumeValue: input.volumeValue ?? null,
+              volumeUnit: input.volumeUnit ?? null,
+              saleUnit,
+              packageType,
+              unitsPerPackage,
+              updatedAtMs: now,
+            }
+          : p,
+      );
+
+      // MODO EDICAO: NUNCA reseta ou sobrescreve inventory_balances.availableQty!
+      if (trackStock) {
+        const existingBal = nextBalances.find((b) => b.productId === productId);
+        if (!existingBal) {
+          nextBalances.push({
+            id: `demo_bal_${productId}`,
+            tenantId: 'demo-tenant',
+            productId,
+            availableQty: 0,
+            reservedQty: 0,
+            minStockQty,
+            averageUnitCost: roundUnitCost(costPrice),
+            lastCostPrice: roundUnitCost(costPrice),
+            allowNegativeStock,
+            createdAtMs: now,
+            updatedAtMs: now,
+          });
+        } else {
+          nextBalances = nextBalances.map((b) =>
+            b.productId === productId
+              ? {
+                  ...b,
+                  minStockQty:
+                    input.minStockQty !== undefined && input.minStockQty !== null
+                      ? minStockQty
+                      : b.minStockQty,
+                  allowNegativeStock:
+                    input.allowNegativeStock !== undefined &&
+                    input.allowNegativeStock !== null
+                      ? allowNegativeStock
+                      : b.allowNegativeStock,
+                  averageUnitCost:
+                    b.averageUnitCost <= 0 && costPrice > 0
+                      ? roundUnitCost(costPrice)
+                      : b.averageUnitCost,
+                  lastCostPrice:
+                    b.lastCostPrice <= 0 && costPrice > 0
+                      ? roundUnitCost(costPrice)
+                      : b.lastCostPrice,
+                  updatedAtMs: now,
+                }
+              : b,
+          );
+        }
+      }
+    }
+
+    // 3) Conversao de embalagem opcional (ex: Caixa c/ 12, Carteira c/ 20)
+    let nextPkgConvs = [...st.inventory.packagingConversions];
+    const pkgLabel = (input.packagingLabel || '').trim().slice(0, 60);
+    if (pkgLabel && input.packagingFactor && input.packagingFactor > 0) {
+      const pkgFactor = roundQty(Math.min(10000, Math.max(0.001, input.packagingFactor)));
+      const pkgType = normalizeSaleUnit(input.packagingType || 'pacote');
+      const pkgSalePrice =
+        input.packagingSalePrice !== undefined &&
+        input.packagingSalePrice !== null &&
+        input.packagingSalePrice >= 0
+          ? roundCurrency(Math.min(100000, input.packagingSalePrice))
+          : null;
+      const existingPkgIdx = nextPkgConvs.findIndex(
+        (c) =>
+          c.productId === productId &&
+          c.packageLabel.trim().toLowerCase() === pkgLabel.toLowerCase(),
+      );
+      if (existingPkgIdx >= 0) {
+        const cur = nextPkgConvs[existingPkgIdx];
+        nextPkgConvs[existingPkgIdx] = {
+          ...cur,
+          packageType: pkgType,
+          factorToBase: pkgFactor,
+          salePrice: pkgSalePrice !== null ? pkgSalePrice : cur.salePrice ?? null,
+          isDefaultPurchase: input.packagingIsDefaultPurchase !== false,
+          active: true,
+          updatedAtMs: now,
+        };
+      } else {
+        nextPkgConvs.push({
+          id: `demo_pkg_${now}_${Math.random().toString(36).slice(2, 6)}`,
+          tenantId: 'demo-tenant',
+          productId,
+          packageLabel: pkgLabel,
+          packageType: pkgType,
+          factorToBase: pkgFactor,
+          salePrice: pkgSalePrice,
+          isDefaultPurchase: input.packagingIsDefaultPurchase !== false,
+          active: true,
+          createdAtMs: now,
+          updatedAtMs: now,
+        });
+      }
+    }
+
+    // 4) Vinculo opcional com fornecedor
+    let nextProductSuppliers = [...st.inventory.productSuppliers];
+    if (input.supplierId) {
+      const supExists = st.inventory.suppliers.some((s) => s.id === input.supplierId);
+      if (!supExists) {
+        throw new Error('Fornecedor selecionado não pertence a este estabelecimento.');
+      }
+      const existingLinkIdx = nextProductSuppliers.findIndex(
+        (ps) => ps.productId === productId && ps.supplierId === input.supplierId,
+      );
+      if (existingLinkIdx >= 0) {
+        const cur = nextProductSuppliers[existingLinkIdx];
+        nextProductSuppliers[existingLinkIdx] = {
+          ...cur,
+          lastUnitCost: costPrice > 0 ? roundUnitCost(costPrice) : cur.lastUnitCost,
+          isPreferred: true,
+          updatedAtMs: now,
+        };
+      } else {
+        nextProductSuppliers.push({
+          id: `demo_ps_${now}_${Math.random().toString(36).slice(2, 6)}`,
+          tenantId: 'demo-tenant',
+          productId,
+          supplierId: input.supplierId,
+          supplierSku: '',
+          lastUnitCost: roundUnitCost(costPrice),
+          isPreferred: true,
+          notes: '',
+          createdAtMs: now,
+          updatedAtMs: now,
+        });
+      }
+    }
+
+    const result: AdegaIntegratedProductResult = {
+      productId,
+      categoryId,
+      created,
+      trackStock,
+      initialStockApplied,
+      movementId,
+    };
+
+    const nextIdempotencyMap =
+      created && idemKey
+        ? {
+            ...(st.integratedProductIdempotencyMap || {}),
+            [idemKey]: result,
+          }
+        : st.integratedProductIdempotencyMap;
+
+    writeDemoState({
+      ...st,
+      productCategories: nextCategories,
+      products: nextProducts,
+      inventory: {
+        ...st.inventory,
+        balances: nextBalances,
+        movements: nextMovements,
+        packagingConversions: nextPkgConvs,
+        productSuppliers: nextProductSuppliers,
+      },
+      integratedProductIdempotencyMap: nextIdempotencyMap,
+    });
+
+    return result;
+  },
   saveAdegaComboWithComposition(
     input: ComboInput,
     comboId?: string,
@@ -3605,8 +4044,6 @@ export const demoMutations = {
       const prod = productMap.get(comp.productId);
       const origComp = originalCompByProd.get(comp.productId);
       const bal = nextBalances.find((b) => b.productId === comp.productId);
-      const prevQty = roundQty(bal?.availableQty ?? 0);
-      const nextQty = roundQty(prevQty - comp.requiredTotalBase);
       const unitCost = resolveComponentUnitCost(
         prod || { costPrice: origComp?.unitCostSnapshot ?? 0 },
         bal,
@@ -3614,6 +4051,12 @@ export const demoMutations = {
       const lineCost = roundCurrency(comp.requiredTotalBase * unitCost);
       totalCostSnapshot = roundCurrency(totalCostSnapshot + lineCost);
 
+      if (prod?.trackStock === false) {
+        continue;
+      }
+
+      const prevQty = roundQty(bal?.availableQty ?? 0);
+      const nextQty = roundQty(prevQty - comp.requiredTotalBase);
       const movId = `demo_mov_cmb_${now}_${comp.productId}_${Math.random().toString(36).slice(2, 6)}`;
       const avgCost = bal?.averageUnitCost ?? unitCost;
       const inputDeducted = roundQty(comp.requiredPerComboInput * qty);
@@ -3800,7 +4243,7 @@ export const demoMutations = {
     }
 
     const saleId = `demo_adega_sale_${now}_${Math.random().toString(36).slice(2, 7)}`;
-    const deductionResult = deductInventoryForAdegaLines({
+    const deductionOutcome = deductInventoryForAdegaLines({
       inventory: st.inventory,
       products: st.products,
       snapshotItems: plan.snapshotItems,
@@ -3832,7 +4275,7 @@ export const demoMutations = {
       subtotalAmount: plan.subtotalAmount,
       discountAmount: plan.discountAmount,
       status: 'completed',
-      stockDeducted: true,
+      stockDeducted: deductionOutcome.anyDeducted,
       stockReturned: false,
       idempotencyKey: key,
       paymentMethod: input.paymentMethod,
@@ -3857,7 +4300,7 @@ export const demoMutations = {
     writeDemoState({
       ...st,
       sales: [sale, ...st.sales],
-      inventory: deductionResult,
+      inventory: deductionOutcome.inventory,
     });
 
     return { sale, duplicate: false };
@@ -4040,7 +4483,7 @@ function deductInventoryForAdegaLines(params: {
   baseKey: string;
   now: number;
   actorEmail: string;
-}): InventoryDataBundle {
+}): { inventory: InventoryDataBundle; anyDeducted: boolean } {
   const productMap = new Map(params.products.map((p) => [p.id, p]));
   let nextBalances = [...params.inventory.balances];
   const createdMovements: InventoryMovementRecord[] = [];
@@ -4049,6 +4492,9 @@ function deductInventoryForAdegaLines(params: {
   params.snapshotItems.forEach((line, lineIdx) => {
     if (line.kind === 'product') {
       const prod = productMap.get(line.refId);
+      if (prod?.trackStock === false) {
+        return;
+      }
       const bal = nextBalances.find((b) => b.productId === line.refId);
       const factor = roundQty(line.conversionFactor || 1);
       const baseQty = roundQty(line.baseQuantity ?? line.quantity * factor);
@@ -4106,13 +4552,18 @@ function deductInventoryForAdegaLines(params: {
         ? nextBalances.map((b) => (b.productId === line.refId ? updatedBal : b))
         : [...nextBalances, updatedBal];
     } else {
+      const sortedComps = [...(line.components || [])]
+        .filter((comp) => productMap.get(comp.productId)?.trackStock !== false)
+        .sort((a, b) => a.productId.localeCompare(b.productId));
+
+      if (sortedComps.length === 0) {
+        return;
+      }
+
       const consId = `demo_cmb_sale_${params.now}_${lineIdx}_${line.refId}`;
       const consItems: ComboConsumptionItemSnapshot[] = [];
       let comboCostTotal = 0;
 
-      const sortedComps = [...(line.components || [])].sort((a, b) =>
-        a.productId.localeCompare(b.productId),
-      );
       for (const comp of sortedComps) {
         const prod = productMap.get(comp.productId);
         const bal = nextBalances.find((b) => b.productId === comp.productId);
@@ -4212,13 +4663,16 @@ function deductInventoryForAdegaLines(params: {
   });
 
   return {
-    ...params.inventory,
-    balances: nextBalances,
-    movements: [...createdMovements, ...params.inventory.movements],
-    comboConsumptions: [
-      ...createdConsumptions,
-      ...(params.inventory.comboConsumptions || []),
-    ],
+    inventory: {
+      ...params.inventory,
+      balances: nextBalances,
+      movements: [...createdMovements, ...params.inventory.movements],
+      comboConsumptions: [
+        ...createdConsumptions,
+        ...(params.inventory.comboConsumptions || []),
+      ],
+    },
+    anyDeducted: createdMovements.length > 0,
   };
 }
 
@@ -4268,7 +4722,7 @@ function applyOrderStatusStepWithInventory(
     );
   }
 
-  const nextInventory = deductInventoryForAdegaLines({
+  const deductionOutcome = deductInventoryForAdegaLines({
     inventory: currentInventory,
     products: st.products,
     snapshotItems: plan.snapshotItems,
@@ -4286,7 +4740,7 @@ function applyOrderStatusStepWithInventory(
           subtotalAmount: order.subtotalAmount,
           discountAmount: 0,
           status: 'completed' as const,
-          stockDeducted: true,
+          stockDeducted: deductionOutcome.anyDeducted,
           stockReturned: false,
           items: plan.snapshotItems,
         }
@@ -4296,7 +4750,7 @@ function applyOrderStatusStepWithInventory(
   return {
     updatedOrder: step.updatedOrder,
     nextSales,
-    nextInventory,
+    nextInventory: deductionOutcome.inventory,
   };
 }
 

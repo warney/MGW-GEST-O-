@@ -286,12 +286,14 @@ export function calculateAdegaCartPlan(params: {
       subtotalAmount = roundCurrency(subtotalAmount + lineTotal);
       estimatedTotalCost = roundCurrency(estimatedTotalCost + estimatedLineCost);
 
-      const prevDemand = demandMap.get(product.id);
-      demandMap.set(product.id, {
-        productName: product.name,
-        baseUnitLabel: product.saleUnit || 'unidade',
-        requiredBaseQty: roundQty((prevDemand?.requiredBaseQty ?? 0) + baseQuantity),
-      });
+      if (product.trackStock !== false) {
+        const prevDemand = demandMap.get(product.id);
+        demandMap.set(product.id, {
+          productName: product.name,
+          baseUnitLabel: product.saleUnit || 'unidade',
+          requiredBaseQty: roundQty((prevDemand?.requiredBaseQty ?? 0) + baseQuantity),
+        });
+      }
 
       resolvedLines.push({
         lineKey: line.lineKey,
@@ -363,12 +365,14 @@ export function calculateAdegaCartPlan(params: {
 
         comboUnitCost = roundUnitCost(comboUnitCost + basePerCombo * compUnitBaseCost);
 
-        const prevDemand = demandMap.get(rc.productId);
-        demandMap.set(rc.productId, {
-          productName: compProd?.name || `Produto ${rc.productId.slice(0, 6)}`,
-          baseUnitLabel: compProd?.saleUnit || 'unidade',
-          requiredBaseQty: roundQty((prevDemand?.requiredBaseQty ?? 0) + totalCompBase),
-        });
+        if (!compProd || compProd.trackStock !== false) {
+          const prevDemand = demandMap.get(rc.productId);
+          demandMap.set(rc.productId, {
+            productName: compProd?.name || `Produto ${rc.productId.slice(0, 6)}`,
+            baseUnitLabel: compProd?.saleUnit || 'unidade',
+            requiredBaseQty: roundQty((prevDemand?.requiredBaseQty ?? 0) + totalCompBase),
+          });
+        }
 
         compSnapshots.push({
           productId: rc.productId,

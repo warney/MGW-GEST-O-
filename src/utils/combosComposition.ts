@@ -287,7 +287,8 @@ export function evaluateComboStockAvailability(params: {
     const requiredPerComboBase = roundQty(comp.quantity * factor);
     const requiredTotalBase = roundQty(requiredPerComboBase * requestedQty);
     const availableQty = roundQty(bal?.availableQty ?? 0);
-    const allowNegativeStock = Boolean(bal?.allowNegativeStock);
+    const tracksStock = prod ? prod.trackStock !== false : true;
+    const allowNegativeStock = !tracksStock || Boolean(bal?.allowNegativeStock);
     const productName = prod?.name || 'Produto removido';
 
     const maxFromComp = allowNegativeStock

@@ -32,13 +32,13 @@ interface InventoryMovementModalProps {
   onSubmit: (input: RecordInventoryMovementInput) => Promise<void>;
 }
 
-const INBOUND_TYPES: Array<{ value: Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment'>; label: string }> = [
+const INBOUND_TYPES: Array<{ value: Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment' | 'initial_stock'>; label: string }> = [
   { value: 'manual_entry', label: 'Entrada manual' },
   { value: 'return_in', label: 'Devolução / Retorno ao estoque' },
   { value: 'adjustment_in', label: 'Ajuste positivo manual' },
 ];
 
-const OUTBOUND_TYPES: Array<{ value: Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment'>; label: string }> = [
+const OUTBOUND_TYPES: Array<{ value: Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment' | 'initial_stock'>; label: string }> = [
   { value: 'manual_exit', label: 'Saída manual' },
   { value: 'loss', label: 'Perda operacional' },
   { value: 'damage', label: 'Quebra / Avaria' },
@@ -60,7 +60,7 @@ export function InventoryMovementModal({
 }: InventoryMovementModalProps) {
   const [productId, setProductId] = useState('');
   const [movementType, setMovementType] = useState<
-    Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment'>
+    Exclude<InventoryMovementType, 'purchase_receipt' | 'inventory_adjustment' | 'initial_stock'>
   >(mode === 'in' ? 'manual_entry' : 'manual_exit');
   const [selectedOptionId, setSelectedOptionId] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -351,7 +351,7 @@ export function InventoryMovementModal({
                   setMovementType(
                     e.target.value as Exclude<
                       InventoryMovementType,
-                      'purchase_receipt' | 'inventory_adjustment'
+                      'purchase_receipt' | 'inventory_adjustment' | 'initial_stock'
                     >,
                   )
                 }

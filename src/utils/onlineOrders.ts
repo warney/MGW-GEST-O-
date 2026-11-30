@@ -387,10 +387,12 @@ export function computeCartSummary(
         packagingConversionId: chosenOption.packagingConversionId,
       });
 
-      productDemandMap.set(
-        prod.id,
-        roundQty((productDemandMap.get(prod.id) ?? 0) + baseQuantity),
-      );
+      if (prod.trackStock !== false) {
+        productDemandMap.set(
+          prod.id,
+          roundQty((productDemandMap.get(prod.id) ?? 0) + baseQuantity),
+        );
+      }
       lineAffectedProductIds.set(lineKey, [prod.id]);
 
       lines.push({
@@ -431,24 +433,30 @@ export function computeCartSummary(
 
       if (combo.components && combo.components.length > 0) {
         for (const comp of combo.components) {
-          const compBasePerUnit =
-            typeof comp.baseQuantity === 'number' && comp.baseQuantity > 0
-              ? comp.baseQuantity
-              : comp.quantity * (comp.conversionFactor || 1);
-          const compDemand = roundQty(compBasePerUnit * qty);
-          productDemandMap.set(
-            comp.productId,
-            roundQty((productDemandMap.get(comp.productId) ?? 0) + compDemand),
-          );
+          const compProd = productMap.get(comp.productId);
+          if (compProd?.trackStock !== false) {
+            const compBasePerUnit =
+              typeof comp.baseQuantity === 'number' && comp.baseQuantity > 0
+                ? comp.baseQuantity
+                : comp.quantity * (comp.conversionFactor || 1);
+            const compDemand = roundQty(compBasePerUnit * qty);
+            productDemandMap.set(
+              comp.productId,
+              roundQty((productDemandMap.get(comp.productId) ?? 0) + compDemand),
+            );
+          }
           comboProdIds.push(comp.productId);
         }
       } else {
         for (const item of combo.items) {
-          const itemDemand = roundQty(Math.max(1, item.quantity) * qty);
-          productDemandMap.set(
-            item.productId,
-            roundQty((productDemandMap.get(item.productId) ?? 0) + itemDemand),
-          );
+          const itemProd = productMap.get(item.productId);
+          if (itemProd?.trackStock !== false) {
+            const itemDemand = roundQty(Math.max(1, item.quantity) * qty);
+            productDemandMap.set(
+              item.productId,
+              roundQty((productDemandMap.get(item.productId) ?? 0) + itemDemand),
+            );
+          }
           comboProdIds.push(item.productId);
         }
       }
@@ -493,7 +501,12 @@ export function computeCartSummary(
   const exceededProductIds = new Set<string>();
   for (const [productId, requiredBaseQty] of productDemandMap.entries()) {
     const prod = productMap.get(productId);
-    if (!prod || typeof prod.availableQty !== 'number' || !Number.isFinite(prod.availableQty)) {
+    if (
+      !prod ||
+      prod.trackStock === false ||
+      typeof prod.availableQty !== 'number' ||
+      !Number.isFinite(prod.availableQty)
+    ) {
       continue;
     }
     if (prod.allowNegativeStock) continue;

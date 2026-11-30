@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Check, Globe, Layers, Loader2, LogOut, Save, Store } from 'lucide-react';
 import type {
+  AdegaIntegratedProductInput,
+  AdegaIntegratedProductResult,
   ComboInput,
   ComboRecord,
   DigitalMenuSettings,
@@ -9,7 +11,10 @@ import type {
   InventoryPackagingConversionRecord,
   ProductInput,
   ProductRecord,
+  ProductSupplierLinkRecord,
+  RecordInventoryMovementInput,
   ShopSettings,
+  SupplierRecord,
 } from '../types/finance';
 import { DigitalMenuSettingsPanel } from './DigitalMenuSettingsPanel';
 import { SettingsAccountCenter } from './SettingsAccountCenter';
@@ -34,8 +39,19 @@ interface SettingsViewProps {
   onCreateCombo: (input: ComboInput) => Promise<string>;
   onUpdateCombo: (comboId: string, input: ComboInput) => Promise<void>;
   onSaveAdegaCombo?: (input: ComboInput, editingComboId?: string) => Promise<string>;
+  onSaveAdegaIntegratedProduct?: (
+    input: AdegaIntegratedProductInput,
+  ) => Promise<AdegaIntegratedProductResult>;
+  onReorderProductCategories?: (orderedIds: string[]) => Promise<void>;
+  onRecordInventoryMovement?: (
+    input: RecordInventoryMovementInput,
+  ) => Promise<{ movementId: string; newBalance: number }>;
   inventoryBalances?: InventoryBalanceRecord[];
   packagingConversions?: InventoryPackagingConversionRecord[];
+  suppliers?: SupplierRecord[];
+  productSuppliers?: ProductSupplierLinkRecord[];
+  firstSetupDismissed?: boolean;
+  onDismissFirstSetup?: () => void;
   onSeedCatalog: () => Promise<void>;
   onPreviewPublicMenu?: (slug: string) => void;
   onOpenDeliveryRegions?: () => void;
@@ -74,8 +90,15 @@ export function SettingsView({
   onCreateCombo,
   onUpdateCombo,
   onSaveAdegaCombo,
+  onSaveAdegaIntegratedProduct,
+  onReorderProductCategories,
+  onRecordInventoryMovement,
   inventoryBalances,
   packagingConversions,
+  suppliers,
+  productSuppliers,
+  firstSetupDismissed,
+  onDismissFirstSetup,
   onSeedCatalog,
   onPreviewPublicMenu,
   onOpenDeliveryRegions,
@@ -485,11 +508,18 @@ export function SettingsView({
           defaultXSaladaPrice={settings.xSaladaPrice}
           inventoryBalances={inventoryBalances}
           packagingConversions={packagingConversions}
+          suppliers={suppliers}
+          productSuppliers={productSuppliers}
           onCreateProduct={onCreateProduct}
           onUpdateProduct={onUpdateProduct}
           onCreateCombo={onCreateCombo}
           onUpdateCombo={onUpdateCombo}
           onSaveAdegaCombo={onSaveAdegaCombo}
+          onSaveAdegaIntegratedProduct={onSaveAdegaIntegratedProduct}
+          onReorderProductCategories={onReorderProductCategories}
+          onRecordInventoryMovement={onRecordInventoryMovement}
+          firstSetupDismissed={firstSetupDismissed}
+          onDismissFirstSetup={onDismissFirstSetup}
           onSeedCatalog={onSeedCatalog}
         />
       )}

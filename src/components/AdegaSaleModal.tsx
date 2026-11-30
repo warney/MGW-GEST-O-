@@ -726,6 +726,7 @@ export function AdegaSaleModal({
                       Produtos ({catalogSearch.products.length})
                     </p>
                     {catalogSearch.products.map((prod) => {
+                      const tracksStock = prod.trackStock !== false;
                       const bal = balanceByProductId.get(prod.id);
                       const availQty = roundQty(bal?.availableQty ?? 0);
                       const allowNeg = Boolean(bal?.allowNegativeStock);
@@ -735,7 +736,7 @@ export function AdegaSaleModal({
                         buildAdegaProductSaleOptions(prod, packagingConversions);
                       const baseOpt = options[0];
                       const extraPkgs = options.slice(1);
-                      const outOfStock = availQty <= 0 && !allowNeg;
+                      const outOfStock = tracksStock && availQty <= 0 && !allowNeg;
 
                       return (
                         <div
@@ -753,18 +754,22 @@ export function AdegaSaleModal({
                               </p>
                               <span
                                 className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                                  availQty > 0
-                                    ? 'bg-emerald-50 text-[#16A36A] border-[#16A36A]/20'
-                                    : allowNeg
-                                      ? 'bg-amber-50 text-[#B45309] border-[#B45309]/20'
-                                      : 'bg-red-50 text-[#DC2626] border-[#DC2626]/20'
+                                  !tracksStock
+                                    ? 'bg-[#F7F8FC] text-[#4B5563] border-[#E8EAF0]'
+                                    : availQty > 0
+                                      ? 'bg-emerald-50 text-[#16A36A] border-[#16A36A]/20'
+                                      : allowNeg
+                                        ? 'bg-amber-50 text-[#B45309] border-[#B45309]/20'
+                                        : 'bg-red-50 text-[#DC2626] border-[#DC2626]/20'
                                 }`}
                               >
-                                {availQty > 0
-                                  ? `Saldo: ${formatStockQty(availQty, unitLabel)}`
-                                  : allowNeg
-                                    ? 'Permite negativo'
-                                    : 'Sem estoque'}
+                                {!tracksStock
+                                  ? 'Sem controle'
+                                  : availQty > 0
+                                    ? `Saldo: ${formatStockQty(availQty, unitLabel)}`
+                                    : allowNeg
+                                      ? 'Permite negativo'
+                                      : 'Sem estoque'}
                               </span>
                             </div>
                             <p className="text-[11px] text-[#778094] truncate mt-0.5">
@@ -799,7 +804,7 @@ export function AdegaSaleModal({
                             </button>
                             {extraPkgs.slice(0, 2).map((pkg) => {
                               const enoughForPkg =
-                                allowNeg || availQty >= pkg.factorToBase;
+                                !tracksStock || allowNeg || availQty >= pkg.factorToBase;
                               return (
                                 <button
                                   key={pkg.id}
@@ -886,7 +891,9 @@ export function AdegaSaleModal({
                               <p className="text-[11px] text-[#778094] font-mono tabular-nums">
                                 {line.kind === 'combo'
                                   ? `Combo · Unit. ${formatCurrencyBRL(resolved?.unitPrice ?? 0)}`
-                                  : `${resolved?.unitLabel || 'un'} (${resolved?.conversionFactor ?? 1}x) · Unit. ${formatCurrencyBRL(resolved?.unitPrice ?? 0)} · Baixa ${formatStockQty(resolved?.baseQuantity ?? 0, prod?.saleUnit || 'un')}`}
+                                  : prod?.trackStock === false
+                                    ? `${resolved?.unitLabel || 'un'} (${resolved?.conversionFactor ?? 1}x) · Unit. ${formatCurrencyBRL(resolved?.unitPrice ?? 0)} · Sem controle de estoque`
+                                    : `${resolved?.unitLabel || 'un'} (${resolved?.conversionFactor ?? 1}x) · Unit. ${formatCurrencyBRL(resolved?.unitPrice ?? 0)} · Baixa ${formatStockQty(resolved?.baseQuantity ?? 0, prod?.saleUnit || 'un')}`}
                               </p>
                             </div>
 
