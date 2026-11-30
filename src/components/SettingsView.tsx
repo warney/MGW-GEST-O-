@@ -16,6 +16,7 @@ import { SettingsAccountCenter } from './SettingsAccountCenter';
 import type { TenantContext } from '../types/finance';
 import { resolveTenantSegment } from '../services/segmentEngine';
 import { ProductsCombosManager } from './ProductsCombosManager';
+import { TenantDataManagementPanel } from './TenantDataManagementPanel';
 
 interface SettingsViewProps {
   workspaceId: string;
@@ -272,6 +273,7 @@ export function SettingsView({
       ) : activeTab === 'shop' && canManageShopSettings ? (
         <div className="space-y-5">
         <SettingsAccountCenter tenant={tenant} accountEmail={accountEmail} onLogout={onLogout} onSubscribe={onSubscribe} onSubscribePix={onSubscribePix} />
+        <TenantDataManagementPanel tenantId={tenant.id} tenantName={tenant.name || settings.establishmentName} />
         <div className="max-w-4xl space-y-4">
         <section id="establishment-details" className="scroll-mt-24 bg-[#FFFFFF] border border-[#E5E7EB] rounded-2xl p-5 sm:p-6 space-y-5">
           <div className="border-b border-[#E5E7EB] pb-4">
