@@ -75,56 +75,55 @@ begin
          select 1
            from jsonb_array_elements(
              case when jsonb_typeof(s.items) = 'array' then s.items else '[]'::jsonb end
-           ) line
+           ) as line(value)
           where
-            (p_item_type = 'product' and line->>'kind' = 'product' and line->>'refId' = p_item_id::text)
-            or (line->>'kind' = 'combo' and line->>'refId' = any(
+            (p_item_type = 'product' and line.value->>'kind' = 'product' and line.value->>'refId' = p_item_id::text)
+            or (line.value->>'kind' = 'combo' and line.value->>'refId' = any(
               select unnest(v_combo_ids)::text
             ))
             or (
               p_item_type = 'product'
-              and jsonb_typeof(line->'components') = 'array'
+              and jsonb_typeof(line.value->'components') = 'array'
               and exists (
                 select 1
-                  from jsonb_array_elements(line->'components') component
-                 where component->>'productId' = p_item_id::text
+                  from jsonb_array_elements(line.value->'components') as component(value)
+                 where component.value->>'productId' = p_item_id::text
               )
             )
        )
      );
 
-  -- Purchase receipts must be removed before their purchase orders because
-  -- the receipt -> order FK is RESTRICT. Removing an order also removes all
-  -- its item lines, including other products on that same purchase.
+  -- Delete only purchase history lines for this product. Keep the
+  -- purchase/receipt documents if they still contain unrelated products.
+  delete from public.purchase_receipt_items pri
+   where pri.tenant_id = p_tenant_id
+     and pri.product_id = p_item_id;
+  get diagnostics v_rows = row_count;
+  v_deleted := v_deleted || jsonb_build_object('purchase_receipt_items', v_rows);
+
+  delete from public.purchase_order_items poi
+   where poi.tenant_id = p_tenant_id
+     and poi.product_id = p_item_id;
+  get diagnostics v_rows = row_count;
+  v_deleted := v_deleted || jsonb_build_object('purchase_order_items', v_rows);
+
   delete from public.purchase_receipts pr
    where pr.tenant_id = p_tenant_id
-     and (
-       exists (
-         select 1 from public.purchase_receipt_items pri
-          where pri.receipt_id = pr.id
-            and pri.tenant_id = p_tenant_id
-            and pri.product_id = p_item_id
-       )
-       or exists (
-         select 1 from public.purchase_order_items poi
-          where poi.purchase_order_id = pr.purchase_order_id
-            and poi.tenant_id = p_tenant_id
-            and poi.product_id = p_item_id
-       )
+     and not exists (
+       select 1 from public.purchase_receipt_items pri
+        where pri.receipt_id = pr.id and pri.tenant_id = p_tenant_id
      );
   get diagnostics v_rows = row_count;
-  v_deleted := v_deleted || jsonb_build_object('purchase_receipts', v_rows);
+  v_deleted := v_deleted || jsonb_build_object('empty_purchase_receipts', v_rows);
 
   delete from public.purchase_orders po
    where po.tenant_id = p_tenant_id
-     and exists (
+     and not exists (
        select 1 from public.purchase_order_items poi
-        where poi.purchase_order_id = po.id
-          and poi.tenant_id = p_tenant_id
-          and poi.product_id = p_item_id
+        where poi.purchase_order_id = po.id and poi.tenant_id = p_tenant_id
      );
   get diagnostics v_rows = row_count;
-  v_deleted := v_deleted || jsonb_build_object('purchase_orders', v_rows);
+  v_deleted := v_deleted || jsonb_build_object('empty_purchase_orders', v_rows);
 
   -- Remove online orders before sales; existing FKs cascade delivery records
   -- and detach sale links safely.
