@@ -1711,7 +1711,7 @@ BEGIN
   WHERE id = p_sale_id
     AND tenant_id = p_tenant_id;
 END;
-$;
+$$;
 
 -- Helper interno: nunca deve ser invocavel diretamente pela API/publico.
 -- As funcoes SECURITY DEFINER proprietarias continuam podendo chama-lo.
