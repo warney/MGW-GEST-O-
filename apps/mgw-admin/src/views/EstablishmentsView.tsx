@@ -35,6 +35,7 @@ import {
   isPendingMigrationError,
   manageSubscription,
   manageSubscriptionExpiry,
+  requestTenantDeletion,
   setEstablishmentStatus,
   setMemberActiveStatus,
   type EstablishmentMemberDetail,
@@ -122,6 +123,8 @@ export function EstablishmentsView({
   const [membersTruncated, setMembersTruncated] = useState(false);
   const [tenantDetail, setTenantDetail] = useState<EstablishmentDetailResponse | null>(null);
   const [copiedSlug, setCopiedSlug] = useState(false);
+
+  const [pendingDeletionAction, setPendingDeletionAction] = useState<EstablishmentRecord | null>(null);
 
   const [pendingStatusAction, setPendingStatusAction] = useState<{
     tenant: EstablishmentRecord;
@@ -815,6 +818,17 @@ export function EstablishmentsView({
                         >
                           <PlayCircle className="h-3.5 w-3.5" />
                           <span>Reativar loja</span>
+                        </button>
+                      )}
+
+                      {!detailTenant.is_founder_account && detailTenant.status !== 'archived' && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeletionAction(detailTenant)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          <span>Solicitar exclusão definitiva</span>
                         </button>
                       )}
 
@@ -1648,6 +1662,28 @@ export function EstablishmentsView({
             createdRange,
             page,
           );
+          await refreshSelectedDetail(targetId);
+        }}
+      />
+
+      {/* Confirm Tenant Deletion Request */}
+      <ReasonConfirmModal
+        open={Boolean(pendingDeletionAction)}
+        title="Solicitar exclusão definitiva"
+        description={pendingDeletionAction
+          ? `O estabelecimento "${pendingDeletionAction.name}" será suspenso imediatamente e entrará em retenção mínima de 6 meses (ou prazo maior configurado). Os dados não serão apagados agora. Após o prazo, a exclusão definitiva exigirá nova confirmação com MFA AAL2.`
+          : ''}
+        confirmLabel="Suspender e iniciar retenção"
+        tone="danger"
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingDeletionAction(null)}
+        onConfirm={async (reason) => {
+          if (!pendingDeletionAction) return;
+          const targetId = pendingDeletionAction.id;
+          await requestTenantDeletion(targetId, reason);
+          setPendingDeletionAction(null);
+          await loadData(search,statusFilter,segmentFilter,subscriptionFilter,createdRange,page);
           await refreshSelectedDetail(targetId);
         }}
       />
