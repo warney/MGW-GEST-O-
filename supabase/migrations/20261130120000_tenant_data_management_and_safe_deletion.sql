@@ -207,3 +207,187 @@ comment on function public.tenant_reset_all_operational_data(uuid,text) is
 'Limpa dados operacionais do tenant em transacao, preservando conta, assinatura, membros, configuracoes, identidade visual e trilha de auditoria.';
 comment on function public.tenant_delete_catalog_item(uuid,text,uuid) is
 'Exclui produto/combo sem historico ou arquiva quando existem referencias historicas.';
+
+
+-- Super Admin controlled deletion request: suspend immediately, retain for the
+-- configured period, and permit final purge only after retention has elapsed.
+create table if not exists public.tenant_deletion_requests (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null references public.tenants(id) on delete restrict,
+  requested_by uuid not null,
+  requested_by_email text,
+  reason text not null,
+  status text not null default 'retention'
+    check (status in ('retention','cancelled','purged')),
+  requested_at timestamptz not null default now(),
+  retention_until timestamptz not null,
+  cancelled_at timestamptz,
+  purged_at timestamptz
+);
+create unique index if not exists tenant_deletion_requests_one_open_per_tenant
+  on public.tenant_deletion_requests(tenant_id) where status='retention';
+alter table public.tenant_deletion_requests enable row level security;
+
+create or replace function public.admin_request_tenant_deletion(
+  p_tenant_id uuid,
+  p_reason text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, auth
+as $$
+declare
+  v_admin public.platform_admins%rowtype;
+  v_tenant public.tenants%rowtype;
+  v_months integer;
+  v_request public.tenant_deletion_requests%rowtype;
+  v_reason text := left(btrim(coalesce(p_reason,'')),500);
+begin
+  v_admin := public.assert_platform_admin(array['super_admin'], true);
+  if char_length(v_reason)<3 then raise exception 'Informe o motivo da exclusao.'; end if;
+  select * into v_tenant from public.tenants where id=p_tenant_id for update;
+  if not found then raise exception 'Estabelecimento nao encontrado.'; end if;
+  if v_tenant.is_founder_account then raise exception 'A conta fundadora nao pode ser excluida.'; end if;
+  if exists(select 1 from public.tenant_deletion_requests where tenant_id=p_tenant_id and status='retention') then
+    raise exception 'Ja existe uma solicitacao de exclusao em retencao para este estabelecimento.';
+  end if;
+
+  select coalesce(retention_months,6) into v_months from public.platform_settings order by created_at desc limit 1;
+  v_months := greatest(coalesce(v_months,6),6);
+  update public.tenants set status='suspended', billing_suspended=false, updated_at=now()
+   where id=p_tenant_id;
+
+  insert into public.tenant_deletion_requests(
+    tenant_id,requested_by,requested_by_email,reason,retention_until
+  ) values (
+    p_tenant_id,v_admin.user_id,v_admin.email,v_reason,now()+make_interval(months=>v_months)
+  ) returning * into v_request;
+
+  perform public.write_platform_audit_log(
+    v_admin,'tenant_deletion_requested','tenant',p_tenant_id::text,
+    jsonb_build_object('status',v_tenant.status,'name',v_tenant.name),
+    jsonb_build_object('status','suspended','retentionUntil',v_request.retention_until,'requestId',v_request.id),
+    v_reason
+  );
+  return jsonb_build_object('ok',true,'requestId',v_request.id,'retentionUntil',v_request.retention_until);
+end;
+$$;
+
+create or replace function public.admin_cancel_tenant_deletion(
+  p_request_id uuid,
+  p_reason text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, auth
+as $$
+declare
+  v_admin public.platform_admins%rowtype;
+  v_req public.tenant_deletion_requests%rowtype;
+  v_reason text := left(btrim(coalesce(p_reason,'')),500);
+begin
+  v_admin := public.assert_platform_admin(array['super_admin'], true);
+  if char_length(v_reason)<3 then raise exception 'Informe o motivo do cancelamento.'; end if;
+  select * into v_req from public.tenant_deletion_requests where id=p_request_id for update;
+  if not found or v_req.status<>'retention' then raise exception 'Solicitacao ativa nao encontrada.'; end if;
+  update public.tenant_deletion_requests set status='cancelled',cancelled_at=now() where id=p_request_id;
+  perform public.write_platform_audit_log(
+    v_admin,'tenant_deletion_cancelled','tenant',v_req.tenant_id::text,
+    jsonb_build_object('requestId',p_request_id,'status','retention'),
+    jsonb_build_object('requestId',p_request_id,'status','cancelled'),v_reason
+  );
+  return jsonb_build_object('ok',true,'tenantId',v_req.tenant_id);
+end;
+$$;
+
+create or replace function public.admin_purge_tenant_after_retention(
+  p_request_id uuid,
+  p_confirmation text,
+  p_reason text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, auth
+as $$
+declare
+  v_admin public.platform_admins%rowtype;
+  v_req public.tenant_deletion_requests%rowtype;
+  v_tenant public.tenants%rowtype;
+  v_table record;
+  v_uid uuid;
+  v_rows bigint;
+  v_deleted jsonb := '{}'::jsonb;
+  v_reason text := left(btrim(coalesce(p_reason,'')),500);
+  v_protected constant text[] := array[
+    'tenants','tenant_members','tenant_invitations','subscriptions',
+    'shop_settings','digital_menu_settings','tenant_push_subscriptions',
+    'tenant_deletion_requests','tenant_data_reset_logs','platform_payments',
+    'mp_webhook_events','support_tickets','platform_audit_logs','tenant_audit_logs',
+    'mgw_partner_commissions','mgw_partner_referrals','digital_menu_promo_banners',
+    'delivery_customer_classification_settings','delivery_pricing_settings',
+    'review_moderation_logs'
+  ];
+begin
+  v_admin := public.assert_platform_admin(array['super_admin'], true);
+  if upper(btrim(coalesce(p_confirmation,''))) <> 'EXCLUIR DEFINITIVAMENTE' then
+    raise exception 'Digite EXCLUIR DEFINITIVAMENTE para confirmar.';
+  end if;
+  if char_length(v_reason)<3 then raise exception 'Informe o motivo da exclusao definitiva.'; end if;
+  select * into v_req from public.tenant_deletion_requests where id=p_request_id for update;
+  if not found or v_req.status<>'retention' then raise exception 'Solicitacao ativa nao encontrada.'; end if;
+  if v_req.retention_until>now() then raise exception 'O prazo legal/operacional de retencao ainda nao terminou.'; end if;
+  select * into v_tenant from public.tenants where id=v_req.tenant_id for update;
+  if not found then raise exception 'Estabelecimento nao encontrado.'; end if;
+  if v_tenant.is_founder_account then raise exception 'A conta fundadora nao pode ser excluida.'; end if;
+
+  -- Preserve users who still belong to another active tenant.
+  for v_uid in select distinct user_id from public.tenant_members where tenant_id=v_req.tenant_id
+  loop
+    if not exists(
+      select 1 from public.tenant_members tm
+      where tm.user_id=v_uid and tm.tenant_id<>v_req.tenant_id and tm.active=true
+    ) then
+      -- Auth users are intentionally NOT deleted automatically; shared identities,
+      -- support, billing and legal retention can outlive a tenant.
+      null;
+    end if;
+  end loop;
+
+  for v_table in
+    select c.relname
+    from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    join information_schema.columns col on col.table_schema=n.nspname
+      and col.table_name=c.relname and col.column_name='tenant_id'
+    where n.nspname='public' and c.relkind='r'
+      and c.relname <> all(v_protected)
+    order by c.relname
+  loop
+    execute format('delete from public.%I where tenant_id = $1',v_table.relname) using v_req.tenant_id;
+    get diagnostics v_rows = row_count;
+    if v_rows>0 then v_deleted:=v_deleted||jsonb_build_object(v_table.relname,v_rows); end if;
+  end loop;
+
+  update public.tenant_deletion_requests set status='purged',purged_at=now() where id=p_request_id;
+  perform public.write_platform_audit_log(
+    v_admin,'tenant_purged_after_retention','tenant',v_req.tenant_id::text,
+    jsonb_build_object('name',v_tenant.name,'tenantId',v_req.tenant_id),
+    jsonb_build_object('purged',true,'deletedTables',v_deleted,'requestId',p_request_id),
+    v_reason
+  );
+  delete from public.tenant_members where tenant_id=v_req.tenant_id;
+  delete from public.subscriptions where tenant_id=v_req.tenant_id;
+  delete from public.shop_settings where tenant_id=v_req.tenant_id;
+  delete from public.digital_menu_settings where tenant_id=v_req.tenant_id;
+  delete from public.tenant_push_subscriptions where tenant_id=v_req.tenant_id;
+  delete from public.tenants where id=v_req.tenant_id;
+
+  return jsonb_build_object('ok',true,'requestId',p_request_id,'deletedTables',v_deleted);
+end;
+$$;
+
+revoke all on function public.admin_request_tenant_deletion(uuid,text) from public,anon;
+revoke all on function public.admin_cancel_tenant_deletion(uuid,text) from public,anon;
+revoke all on function public.admin_purge_tenant_after_retention(uuid,text,text) from public,anon;
+grant execute on function public.admin_request_tenant_deletion(uuid,text) to authenticated;
+grant execute on function public.admin_cancel_tenant_deletion(uuid,text) to authenticated;
+grant execute on function public.admin_purge_tenant_after_retention(uuid,text,text) to authenticated;
