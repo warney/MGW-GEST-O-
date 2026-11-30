@@ -213,7 +213,7 @@ comment on function public.tenant_delete_catalog_item(uuid,text,uuid) is
 -- configured period, and permit final purge only after retention has elapsed.
 create table if not exists public.tenant_deletion_requests (
   id uuid primary key default gen_random_uuid(),
-  tenant_id uuid not null references public.tenants(id) on delete restrict,
+  tenant_id uuid references public.tenants(id) on delete set null,
   requested_by uuid not null,
   requested_by_email text,
   reason text not null,
@@ -252,7 +252,7 @@ begin
     raise exception 'Ja existe uma solicitacao de exclusao em retencao para este estabelecimento.';
   end if;
 
-  select coalesce(retention_months,6) into v_months from public.platform_settings order by created_at desc limit 1;
+  select coalesce(retention_months,6) into v_months from public.platform_settings where id=1;
   v_months := greatest(coalesce(v_months,6),6);
   update public.tenants set status='suspended', billing_suspended=false, updated_at=now()
    where id=p_tenant_id;
@@ -354,13 +354,22 @@ begin
   end loop;
 
   for v_table in
-    select c.relname
-    from pg_class c join pg_namespace n on n.oid=c.relnamespace
-    join information_schema.columns col on col.table_schema=n.nspname
-      and col.table_name=c.relname and col.column_name='tenant_id'
-    where n.nspname='public' and c.relkind='r'
-      and c.relname <> all(v_protected)
-    order by c.relname
+    with tenant_tables as (
+      select c.oid,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace
+      join information_schema.columns col on col.table_schema=n.nspname and col.table_name=c.relname and col.column_name='tenant_id'
+      where n.nspname='public' and c.relkind='r' and c.relname <> all(v_protected)
+    ), edges as (
+      select child.relname child_name,parent.relname parent_name
+      from pg_constraint fk join tenant_tables child on child.oid=fk.conrelid
+      join tenant_tables parent on parent.oid=fk.confrelid where fk.contype='f'
+    ), walk(node,path,depth) as (
+      select child_name,array[child_name,parent_name]::text[],1 from edges
+      union all
+      select w.node,w.path||e.parent_name,w.depth+1 from walk w join edges e on e.child_name=w.path[cardinality(w.path)]
+      where not e.parent_name=any(w.path) and w.depth<30
+    ), depths as (select node,max(depth) depth from walk group by node)
+    select t.relname from tenant_tables t left join depths d on d.node=t.relname
+    order by coalesce(d.depth,0) desc,t.relname
   loop
     execute format('delete from public.%I where tenant_id = $1',v_table.relname) using v_req.tenant_id;
     get diagnostics v_rows = row_count;
