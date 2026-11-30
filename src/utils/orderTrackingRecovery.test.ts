@@ -282,6 +282,8 @@ test('Cenários 6, 7 e 8: Reconcilia mudança de status offline e remove pedidos
           orderNumber: 20,
           orderCode: '#0020',
           status: 'ready',
+          createdAtMs: now - 30_000,
+          updatedAtMs: now,
         });
       }
       if (tok === 'tok-completed-222222') {
