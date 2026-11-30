@@ -34,7 +34,6 @@ import {
   type ShopSettings,
 } from '../types/finance';
 import { isActiveCountedSale, normalizeSaleStatus, SALE_STATUS_LABELS } from './adegaSales';
-import { resolveComponentUnitCost } from './combosComposition';
 import {
   addDays,
   DEFAULT_SHOP_TIMEZONE,
@@ -211,6 +210,7 @@ function resolveSaleLines(
   comboMap: Map<string, ComboRecord>,
   balanceMap: Map<string, InventoryBalanceRecord>,
 ): ResolvedLineEconomics[] {
+  void balanceMap; // Current stock costs must never rewrite historical sale costs.
   const rawItems: SaleLineItemSnapshot[] =
     sale.items && sale.items.length > 0
       ? sale.items
@@ -236,9 +236,12 @@ function resolveSaleLines(
     0,
   );
   const netSaleTotal = Math.max(0, Number(sale.totalAmount) || 0);
+  const deliveryFee = Math.max(0, Number(sale.deliveryFee) || 0);
+  // Delivery is revenue of the delivery service, not of product categories.
+  const merchandiseNetTotal = Math.max(0, netSaleTotal - deliveryFee);
   const discountRatio =
     itemsGrossSum > 0
-      ? Math.max(0, netSaleTotal / itemsGrossSum)
+      ? Math.min(1, merchandiseNetTotal / itemsGrossSum)
       : 1;
 
   return rawItems.map((it) => {
@@ -265,32 +268,6 @@ function resolveSaleLines(
       if (Number.isFinite(snapUnitCost) && snapUnitCost > 0 && qty > 0) {
         estimatedCost = roundCurrency(snapUnitCost * qty);
         hasCostData = true;
-      } else if (combo && Number(combo.estimatedCost) > 0 && qty > 0) {
-        estimatedCost = roundCurrency(Number(combo.estimatedCost) * qty);
-        hasCostData = true;
-      } else if (it.components && it.components.length > 0 && qty > 0) {
-        let sumCompCost = 0;
-        let allCompsHaveCost = true;
-        for (const comp of it.components) {
-          const cp = productMap.get(comp.productId);
-          const bal = balanceMap.get(comp.productId);
-          const unitBaseCost = resolveComponentUnitCost(cp ?? { costPrice: 0 }, bal);
-          const compQty =
-            comp.baseQuantity !== undefined && comp.baseQuantity > 0
-              ? comp.baseQuantity
-              : comp.totalQuantity > 0
-                ? comp.totalQuantity
-                : roundQty((comp.quantityPerUnit || 1) * qty);
-          if (unitBaseCost > 0) {
-            sumCompCost += unitBaseCost * compQty;
-          } else {
-            allCompsHaveCost = false;
-          }
-        }
-        if (sumCompCost > 0) {
-          estimatedCost = roundCurrency(sumCompCost);
-          hasCostData = allCompsHaveCost || sumCompCost > 0;
-        }
       }
     } else {
       const prod = productMap.get(it.refId);
@@ -302,12 +279,6 @@ function resolveSaleLines(
       if (Number.isFinite(snapUnitCost) && snapUnitCost > 0 && qty > 0) {
         estimatedCost = roundCurrency(snapUnitCost * qty);
         hasCostData = true;
-      } else {
-        const unitBaseCost = resolveComponentUnitCost(prod ?? { costPrice: 0 }, bal);
-        if (unitBaseCost > 0 && baseQuantity > 0) {
-          estimatedCost = roundCurrency(unitBaseCost * baseQuantity);
-          hasCostData = true;
-        }
       }
     }
 
