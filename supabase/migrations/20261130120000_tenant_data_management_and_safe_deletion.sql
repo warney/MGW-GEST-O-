@@ -219,7 +219,7 @@ begin
     'cancelledAt',v_request.cancelled_at,'purgedAt',v_request.purged_at
   );
 end;
-$;
+$$;
 
 revoke all on function public.admin_get_tenant_deletion_request(uuid) from public,anon;
 grant execute on function public.admin_get_tenant_deletion_request(uuid) to authenticated;
