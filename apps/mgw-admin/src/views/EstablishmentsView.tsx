@@ -1717,6 +1717,7 @@ export function EstablishmentsView({
           if (!pendingDeletionAction) return;
           const targetId = pendingDeletionAction.id;
           await requestTenantDeletion(targetId, reason);
+          setDeletionRequest(await fetchTenantDeletionRequest(targetId));
           setPendingDeletionAction(null);
           await loadData(search,statusFilter,segmentFilter,subscriptionFilter,createdRange,page);
           await refreshSelectedDetail(targetId);
