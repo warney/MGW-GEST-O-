@@ -255,6 +255,12 @@ create unique index if not exists tenant_deletion_requests_one_open_per_tenant
 alter table public.tenant_deletion_requests enable row level security;
 
 -- Keep financial, partner and audit evidence after the tenant record is purged.
+
+alter table public.subscriptions alter column tenant_id drop not null;
+alter table public.subscriptions drop constraint if exists subscriptions_tenant_id_fkey;
+alter table public.subscriptions add constraint subscriptions_tenant_id_fkey
+  foreign key (tenant_id) references public.tenants(id) on delete set null;
+
 alter table public.platform_payments alter column tenant_id drop not null;
 alter table public.platform_payments drop constraint if exists platform_payments_tenant_id_fkey;
 alter table public.platform_payments add constraint platform_payments_tenant_id_fkey
@@ -420,6 +426,7 @@ begin
     if v_rows>0 then v_deleted:=v_deleted||jsonb_build_object(v_table.relname,v_rows); end if;
   end loop;
 
+  update public.subscriptions set tenant_id=null where tenant_id=v_req.tenant_id;
   update public.platform_payments set tenant_id=null where tenant_id=v_req.tenant_id;
   update public.mgw_partner_commissions set tenant_id=null where tenant_id=v_req.tenant_id;
   update public.mgw_partner_referrals set tenant_id=null where tenant_id=v_req.tenant_id;
@@ -434,7 +441,6 @@ begin
     v_reason
   );
   delete from public.tenant_members where tenant_id=v_req.tenant_id;
-  delete from public.subscriptions where tenant_id=v_req.tenant_id;
   delete from public.shop_settings where tenant_id=v_req.tenant_id;
   delete from public.digital_menu_settings where tenant_id=v_req.tenant_id;
   delete from public.tenant_push_subscriptions where tenant_id=v_req.tenant_id;
