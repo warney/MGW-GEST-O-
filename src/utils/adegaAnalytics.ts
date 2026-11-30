@@ -509,10 +509,12 @@ function computePeriodKpisWindow(params: {
     costCoverage = 'partial';
   }
 
+  // Lucro bruto só é apresentado quando todos os itens têm custo salvo na venda.
+  // Um subtotal parcial não pode ser apresentado como lucro do período.
   const grossProfit =
-    costCoverage === 'unavailable'
-      ? null
-      : roundCurrency(costedRevenue - estimatedCost);
+    costCoverage === 'complete'
+      ? roundCurrency(costedRevenue - estimatedCost)
+      : null;
   const grossMarginPercent =
     grossProfit !== null && costedRevenue > 0
       ? roundCurrency((grossProfit / costedRevenue) * 100)
