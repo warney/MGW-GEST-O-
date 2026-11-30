@@ -766,3 +766,26 @@ export interface MgwPartnerCrmOverview {
 export async function fetchMgwPartnerCrmOverview():Promise<MgwPartnerCrmOverview> {
   return callRpc('admin_get_partner_crm_overview');
 }
+
+export async function requestTenantDeletion(tenantId:string, reason:string):Promise<{ok:boolean;requestId:string;retentionUntil:string}> {
+  return callRpc('admin_request_tenant_deletion',{p_tenant_id:tenantId,p_reason:reason});
+}
+export async function cancelTenantDeletion(requestId:string, reason:string):Promise<{ok:boolean;tenantId:string}> {
+  return callRpc('admin_cancel_tenant_deletion',{p_request_id:requestId,p_reason:reason});
+}
+export async function purgeTenantAfterRetention(requestId:string, confirmation:string, reason:string):Promise<{ok:boolean;requestId:string;deletedTables:Record<string,number>}> {
+  return callRpc('admin_purge_tenant_after_retention',{p_request_id:requestId,p_confirmation:confirmation,p_reason:reason});
+}
+
+export interface TenantDeletionRequestRecord {
+  id:string;
+  status:'retention'|'cancelled'|'purged';
+  reason:string;
+  requestedAt:string;
+  retentionUntil:string;
+  cancelledAt:string|null;
+  purgedAt:string|null;
+}
+export async function fetchTenantDeletionRequest(tenantId:string):Promise<TenantDeletionRequestRecord|null> {
+  return callRpc('admin_get_tenant_deletion_request',{p_tenant_id:tenantId});
+}

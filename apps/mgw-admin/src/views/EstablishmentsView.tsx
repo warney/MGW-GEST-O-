@@ -32,12 +32,17 @@ import {
   fetchEstablishmentDetail,
   fetchEstablishmentMembers,
   fetchEstablishments,
+  fetchTenantDeletionRequest,
+  cancelTenantDeletion,
+  purgeTenantAfterRetention,
   isPendingMigrationError,
   manageSubscription,
   manageSubscriptionExpiry,
+  requestTenantDeletion,
   setEstablishmentStatus,
   setMemberActiveStatus,
   type EstablishmentMemberDetail,
+  type TenantDeletionRequestRecord,
 } from '../services/adminApi';
 import {
   computeCreatedDateRange,
@@ -122,6 +127,12 @@ export function EstablishmentsView({
   const [membersTruncated, setMembersTruncated] = useState(false);
   const [tenantDetail, setTenantDetail] = useState<EstablishmentDetailResponse | null>(null);
   const [copiedSlug, setCopiedSlug] = useState(false);
+  const [deletionRequest, setDeletionRequest] = useState<TenantDeletionRequestRecord | null>(null);
+  const [purgePhrase, setPurgePhrase] = useState('');
+  const [pendingDeletionCancel, setPendingDeletionCancel] = useState<TenantDeletionRequestRecord | null>(null);
+  const [pendingTenantPurge, setPendingTenantPurge] = useState<TenantDeletionRequestRecord | null>(null);
+
+  const [pendingDeletionAction, setPendingDeletionAction] = useState<EstablishmentRecord | null>(null);
 
   const [pendingStatusAction, setPendingStatusAction] = useState<{
     tenant: EstablishmentRecord;
@@ -360,6 +371,18 @@ export function EstablishmentsView({
       setSelectedTenant(detail.establishment);
     }
   };
+
+  useEffect(() => {
+    if (!selectedTenant?.id) {
+      setDeletionRequest(null);
+      return;
+    }
+    let active = true;
+    fetchTenantDeletionRequest(selectedTenant.id)
+      .then((request) => { if (active) setDeletionRequest(request); })
+      .catch(() => { if (active) setDeletionRequest(null); });
+    return () => { active = false; };
+  }, [selectedTenant?.id]);
 
   const hasActiveFilters =
     statusFilter !== 'all' ||
@@ -786,7 +809,7 @@ export function EstablishmentsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {canMutate && (
+                  {canMutate && deletionRequest?.status !== 'retention' && (
                     <>
                       {detailTenant.status === 'active' ? (
                         <button
@@ -818,6 +841,17 @@ export function EstablishmentsView({
                         </button>
                       )}
 
+                      {!detailTenant.is_founder_account && detailTenant.status !== 'archived' && (
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeletionAction(detailTenant)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                          <span>Solicitar exclusão definitiva</span>
+                        </button>
+                      )}
+
                       {!detailTenant.is_founder_account &&
                         detailTenant.status !== 'archived' && (
                           <button
@@ -835,6 +869,21 @@ export function EstablishmentsView({
                           </button>
                         )}
                     </>
+                  )}
+
+                  {deletionRequest?.status === 'retention' && (
+                    <div className="w-full rounded-xl border border-rose-200 bg-rose-50 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-rose-800">Exclusão em período de retenção</p>
+                        <span className="text-[11px] text-rose-700">Até {new Date(deletionRequest.retentionUntil).toLocaleDateString('pt-BR')}</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-rose-800">A loja está suspensa. Os dados serão preservados até o fim do prazo. Após essa data, a exclusão definitiva poderá ser executada com MFA AAL2.</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" onClick={() => setPendingDeletionCancel(deletionRequest)} className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-50">Cancelar solicitação</button>
+                        <input value={purgePhrase} onChange={(e) => setPurgePhrase(e.target.value)} placeholder="EXCLUIR DEFINITIVAMENTE" className="min-h-8 min-w-0 flex-1 rounded-lg border border-rose-200 bg-white px-2 text-[11px] text-slate-800" aria-label="Confirmação da exclusão definitiva" />
+                        <button type="button" disabled={purgePhrase.trim().toUpperCase() !== 'EXCLUIR DEFINITIVAMENTE' || new Date(deletionRequest.retentionUntil).getTime() > Date.now()} onClick={() => setPendingTenantPurge(deletionRequest)} className="rounded-lg bg-rose-700 px-3 py-1.5 text-[11px] font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">Excluir definitivamente</button>
+                      </div>
+                    </div>
                   )}
 
                   {canReplySupportTickets(role) && onOpenTicketForTenant && (
@@ -1649,6 +1698,69 @@ export function EstablishmentsView({
             page,
           );
           await refreshSelectedDetail(targetId);
+        }}
+      />
+
+      {/* Confirm Tenant Deletion Request */}
+      <ReasonConfirmModal
+        open={Boolean(pendingDeletionAction)}
+        title="Solicitar exclusão definitiva"
+        description={pendingDeletionAction
+          ? `O estabelecimento "${pendingDeletionAction.name}" será suspenso imediatamente e entrará em retenção mínima de 6 meses (ou prazo maior configurado). Os dados não serão apagados agora. Após o prazo, a exclusão definitiva exigirá nova confirmação com MFA AAL2.`
+          : ''}
+        confirmLabel="Suspender e iniciar retenção"
+        tone="danger"
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingDeletionAction(null)}
+        onConfirm={async (reason) => {
+          if (!pendingDeletionAction) return;
+          const targetId = pendingDeletionAction.id;
+          await requestTenantDeletion(targetId, reason);
+          setDeletionRequest(await fetchTenantDeletionRequest(targetId));
+          setPendingDeletionAction(null);
+          await loadData(search,statusFilter,segmentFilter,subscriptionFilter,createdRange,page);
+          await refreshSelectedDetail(targetId);
+        }}
+      />
+
+      <ReasonConfirmModal
+        open={Boolean(pendingDeletionCancel)}
+        title="Cancelar exclusão do estabelecimento"
+        description="A solicitação de exclusão será cancelada. A loja permanecerá suspensa até que seja reativada manualmente."
+        confirmLabel="Cancelar solicitação"
+        tone="accent"
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingDeletionCancel(null)}
+        onConfirm={async (reason) => {
+          if (!pendingDeletionCancel) return;
+          await cancelTenantDeletion(pendingDeletionCancel.id, reason);
+          setPendingDeletionCancel(null);
+          setDeletionRequest(null);
+          setPurgePhrase('');
+        }}
+      />
+
+      <ReasonConfirmModal
+        open={Boolean(pendingTenantPurge)}
+        title="Excluir estabelecimento definitivamente"
+        description="Esta ação remove os dados operacionais e a conta do estabelecimento. Pagamentos, comissões, auditorias e evidências financeiras serão preservados sem vínculo ativo com a loja. A operação é irreversível."
+        confirmLabel="Executar exclusão definitiva"
+        tone="danger"
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingTenantPurge(null)}
+        onConfirm={async (reason) => {
+          if (!pendingTenantPurge) return;
+          const targetId = selectedTenant?.id;
+          await purgeTenantAfterRetention(pendingTenantPurge.id, 'EXCLUIR DEFINITIVAMENTE', reason);
+          setPendingTenantPurge(null);
+          setDeletionRequest(null);
+          setSelectedTenant(null);
+          setTenantDetail(null);
+          if (targetId) await loadData(search,statusFilter,segmentFilter,subscriptionFilter,createdRange,page);
+          setPurgePhrase('');
         }}
       />
 
