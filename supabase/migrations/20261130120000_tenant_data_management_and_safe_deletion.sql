@@ -31,7 +31,7 @@ declare
     'shop_settings','digital_menu_settings','tenant_push_subscriptions',
     'tenant_data_reset_logs','platform_payments','mp_webhook_events',
     'support_tickets','platform_audit_logs','tenant_audit_logs',
-    'mgw_partner_commissions','mgw_partner_referrals','digital_menu_promo_banners',
+    'mgw_partner_commissions','mgw_partner_referrals',
     'delivery_customer_classification_settings','delivery_pricing_settings',
     'review_moderation_logs'
   ];
@@ -120,6 +120,8 @@ as $$
 declare
   v_archived boolean := false;
   v_name text;
+  v_fk record;
+  v_has_reference boolean := false;
 begin
   if auth.uid() is null then raise exception 'Autenticacao obrigatoria.'; end if;
   if not public.has_tenant_role(p_tenant_id, array['owner','admin']) then
@@ -131,14 +133,23 @@ begin
      where id = p_item_id and tenant_id = p_tenant_id for update;
     if not found then raise exception 'Produto nao encontrado.'; end if;
 
-    v_archived :=
-      exists(select 1 from public.inventory_movements where tenant_id=p_tenant_id and product_id=p_item_id)
-      or exists(select 1 from public.inventory_count_items where tenant_id=p_tenant_id and product_id=p_item_id)
-      or exists(select 1 from public.purchase_order_items where tenant_id=p_tenant_id and product_id=p_item_id)
-      or exists(select 1 from public.purchase_receipt_items where tenant_id=p_tenant_id and product_id=p_item_id)
-      or exists(select 1 from public.sale_inventory_allocations where tenant_id=p_tenant_id and product_id=p_item_id)
-      or exists(select 1 from public.combo_components where tenant_id=p_tenant_id and product_id=p_item_id)
-      or exists(select 1 from public.combo_consumption_items where tenant_id=p_tenant_id and product_id=p_item_id);
+    v_archived := false;
+    -- Inspect every FK that points to products, including future modules.
+    for v_fk in
+      select ns.nspname as schema_name, cls.relname as table_name, att.attname as column_name
+      from pg_constraint con
+      join pg_class cls on cls.oid = con.conrelid
+      join pg_namespace ns on ns.oid = cls.relnamespace
+      join pg_attribute att on att.attrelid = cls.oid and att.attnum = con.conkey[1]
+      where con.contype = 'f'
+        and con.confrelid = 'public.products'::regclass
+        and cardinality(con.conkey) = 1
+    loop
+      execute format('select exists(select 1 from %I.%I where %I = $1)',
+        v_fk.schema_name, v_fk.table_name, v_fk.column_name)
+        into v_has_reference using p_item_id;
+      if v_has_reference then v_archived := true; exit; end if;
+    end loop;
 
     if v_archived then
       update public.products set active=false, updated_at=now()
@@ -151,9 +162,23 @@ begin
      where id = p_item_id and tenant_id = p_tenant_id for update;
     if not found then raise exception 'Combo nao encontrado.'; end if;
 
-    v_archived :=
-      exists(select 1 from public.combo_consumptions where tenant_id=p_tenant_id and combo_id=p_item_id)
-      or exists(select 1 from public.sale_inventory_allocations where tenant_id=p_tenant_id and combo_id=p_item_id);
+    v_archived := false;
+    -- Preserve combos referenced by any historical or operational table.
+    for v_fk in
+      select ns.nspname as schema_name, cls.relname as table_name, att.attname as column_name
+      from pg_constraint con
+      join pg_class cls on cls.oid = con.conrelid
+      join pg_namespace ns on ns.oid = cls.relnamespace
+      join pg_attribute att on att.attrelid = cls.oid and att.attnum = con.conkey[1]
+      where con.contype = 'f'
+        and con.confrelid = 'public.combos'::regclass
+        and cardinality(con.conkey) = 1
+    loop
+      execute format('select exists(select 1 from %I.%I where %I = $1)',
+        v_fk.schema_name, v_fk.table_name, v_fk.column_name)
+        into v_has_reference using p_item_id;
+      if v_has_reference then v_archived := true; exit; end if;
+    end loop;
     if v_archived then
       update public.combos set active=false, updated_at=now()
        where id=p_item_id and tenant_id=p_tenant_id;
