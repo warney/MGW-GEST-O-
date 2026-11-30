@@ -59,6 +59,7 @@ export interface AdegaPeriodKpis {
   grossMarginPercent: number | null;
   costCoverage: AdegaCostCoverageStatus;
   uncostedItemsCount: number;
+  retroactivelyEstimatedItemsCount: number;
   totalItemsCount: number;
   expensesTotal: number;
   financialResult: number;
