@@ -48,6 +48,7 @@ import {
   parseLocalDate,
   roundCurrency,
 } from './finance';
+import { resolveComponentUnitCost } from './combosComposition';
 import { roundQty } from './inventory';
 
 export const ADEGA_PERIOD_OPTIONS: Array<{ id: AdegaPeriodPreset; label: string }> = [
