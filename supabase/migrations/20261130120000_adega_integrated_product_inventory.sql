@@ -1711,7 +1711,13 @@ BEGIN
   WHERE id = p_sale_id
     AND tenant_id = p_tenant_id;
 END;
-$$;
+$;
+
+-- Helper interno: nunca deve ser invocavel diretamente pela API/publico.
+-- As funcoes SECURITY DEFINER proprietarias continuam podendo chama-lo.
+REVOKE ALL ON FUNCTION public._adega_deduct_sale_inventory(
+  uuid, uuid, jsonb, text, uuid, text, text
+) FROM PUBLIC, anon, authenticated, service_role;
 
 -- Atualizar create_public_online_order para respeitar track_stock = false e manter Cigarros
 CREATE OR REPLACE FUNCTION public.create_public_online_order(
