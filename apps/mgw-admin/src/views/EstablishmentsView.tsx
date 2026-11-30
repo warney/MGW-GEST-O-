@@ -841,7 +841,7 @@ export function EstablishmentsView({
                         </button>
                       )}
 
-                      {!detailTenant.is_founder_account && detailTenant.status !== 'archived' && deletionRequest?.status !== 'retention' && (
+                      {!detailTenant.is_founder_account && detailTenant.status !== 'archived' && (
                         <button
                           type="button"
                           onClick={() => setPendingDeletionAction(detailTenant)}
