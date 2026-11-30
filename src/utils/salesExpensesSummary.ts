@@ -456,7 +456,7 @@ export function getPaymentMethodColor(method: string): string {
   }
 }
 
-const EXPENSE_CATEGORY_COLORS: Record<ExpenseCategory, string> = {
+const EXPENSE_CATEGORY_COLORS: Partial<Record<ExpenseCategory, string>> = {
   Ingredientes: '#3478E5',
   'Carnes e hambúrgueres': '#E35D62',
   Pães: '#F5B900',

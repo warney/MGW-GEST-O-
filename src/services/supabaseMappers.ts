@@ -818,7 +818,7 @@ export function mapSaleRow(row: SupabaseSaleRow): SaleRecord {
 }
 
 export function mapExpenseRow(row: SupabaseExpenseRow): ExpenseRecord {
-  const category = EXPENSE_CATEGORIES.includes(row.category as ExpenseCategory)
+  const category = (EXPENSE_CATEGORIES as readonly string[]).includes(row.category)
     ? (row.category as ExpenseCategory)
     : 'Outros';
 
@@ -941,7 +941,7 @@ export function buildExpensePayloadForSupabase(input: ExpenseInput): {
   return {
     description,
     amount,
-    category: EXPENSE_CATEGORIES.includes(input.category) ? input.category : 'Outros',
+    category: (EXPENSE_CATEGORIES as readonly string[]).includes(input.category) ? input.category : 'Outros',
     date,
     payment_method: normalizePaymentMethod(input.paymentMethod),
     note,
