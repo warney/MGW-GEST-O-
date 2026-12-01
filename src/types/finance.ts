@@ -668,6 +668,7 @@ export interface SaleRecord {
   onlineOrderId?: string | null;
   onlineOrderNumber?: number | null;
   deliveryFee?: number;
+  fulfillmentType?: OnlineOrderFulfillment;
   customerId?: string | null;
   customerName?: string;
   customerAddress?: string;
@@ -734,6 +735,7 @@ export interface SaleInput {
   onlineOrderId?: string | null;
   onlineOrderNumber?: number | null;
   deliveryFee?: number;
+  fulfillmentType?: OnlineOrderFulfillment;
   customerId?: string | null;
   customerName?: string;
   customerAddress?: string;
