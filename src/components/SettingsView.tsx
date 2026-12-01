@@ -20,6 +20,7 @@ import { DigitalMenuSettingsPanel } from './DigitalMenuSettingsPanel';
 import { SettingsAccountCenter } from './SettingsAccountCenter';
 import type { TenantContext } from '../types/finance';
 import { resolveTenantSegment } from '../services/segmentEngine';
+import { hasTenantPermission } from '../services/rbacPolicy';
 import { ProductsCombosManager } from './ProductsCombosManager';
 import { TenantDataManagementPanel } from './TenantDataManagementPanel';
 
@@ -503,6 +504,7 @@ export function SettingsView({
         <ProductsCombosManager
           workspaceId={workspaceId}
           businessSegment={resolveTenantSegment(tenant)}
+          canWriteCatalog={hasTenantPermission(tenant.role, 'catalog:write')}
           products={products}
           combos={combos}
           defaultXSaladaPrice={settings.xSaladaPrice}

@@ -2,6 +2,10 @@ declare module 'https://esm.sh/@supabase/supabase-js@2.49.4' {
   export * from '@supabase/supabase-js';
 }
 
+declare module 'npm:@google/genai@2.32.0' {
+  export * from '@google/genai';
+}
+
 declare module 'npm:web-push@3.6.7' {
   export interface PushSubscriptionKeys {
     p256dh: string;

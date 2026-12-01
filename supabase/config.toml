@@ -20,3 +20,6 @@ verify_jwt = false
 
 [functions.admin-delete-test-account]
 verify_jwt = false
+
+[functions.mgw-ai-product-intake]
+verify_jwt = false

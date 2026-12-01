@@ -90,10 +90,12 @@ import {
 import { AdegaComboFormModal } from './combos/AdegaComboFormModal';
 import { AdegaFirstSetupFlow } from './adega/AdegaFirstSetupFlow';
 import { AdegaIntegratedProductModal } from './adega/AdegaIntegratedProductModal';
+import { MgwAiProductIntakeModal } from './MgwAiProductIntakeModal';
 
 interface ProductsCombosManagerProps {
   workspaceId: string;
   businessSegment?: BusinessSegment;
+  canWriteCatalog?: boolean;
   products: ProductRecord[];
   combos: ComboRecord[];
   defaultXSaladaPrice: number;
@@ -122,6 +124,7 @@ interface ProductsCombosManagerProps {
 export function ProductsCombosManager({
   workspaceId,
   businessSegment = 'lanchonete',
+  canWriteCatalog = true,
   products,
   combos,
   defaultXSaladaPrice,
@@ -224,6 +227,7 @@ export function ProductsCombosManager({
   const [brokenProductImages, setBrokenProductImages] = useState<
     Record<string, boolean>
   >({});
+  const [aiIntakeModalOpen, setAiIntakeModalOpen] = useState(false);
 
   // Combo modal state
   const [comboFormOpen, setComboFormOpen] = useState(false);
@@ -1492,14 +1496,26 @@ export function ProductsCombosManager({
     switch (sectionTab) {
       case 'products':
         return (
-          <button
-            type="button"
-            onClick={() => openNewProduct()}
-            className="mgw-btn-primary whitespace-nowrap shrink-0"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span>Novo Produto</span>
-          </button>
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            {canWriteCatalog && (
+              <button
+                type="button"
+                onClick={() => setAiIntakeModalOpen(true)}
+                className="mgw-btn-secondary whitespace-nowrap shrink-0"
+              >
+                <Sparkles className="w-4 h-4 text-[#B38300]" aria-hidden="true" />
+                <span>Cadastrar com IA</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openNewProduct()}
+              className="mgw-btn-primary whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" aria-hidden="true" />
+              <span>Novo Produto</span>
+            </button>
+          </div>
         );
       case 'combos':
         return (
@@ -1823,14 +1839,26 @@ export function ProductsCombosManager({
                       : 'Cadastre seus lanches, pastéis e bebidas para utilizá-los nas vendas, combos e no cardápio digital.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openNewProduct()}
-                  className="mgw-btn-primary inline-flex"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Cadastrar primeiro produto</span>
-                </button>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  {canWriteCatalog && (
+                    <button
+                      type="button"
+                      onClick={() => setAiIntakeModalOpen(true)}
+                      className="mgw-btn-secondary inline-flex"
+                    >
+                      <Sparkles className="w-4 h-4 text-[#B38300]" aria-hidden="true" />
+                      <span>Cadastrar com IA</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => openNewProduct()}
+                    className="mgw-btn-primary inline-flex"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Cadastrar primeiro produto</span>
+                  </button>
+                </div>
               </div>
             )
           ) : filteredProducts.length === 0 ? (
@@ -3036,6 +3064,20 @@ export function ProductsCombosManager({
           onCigaretteUnitsPerPackageChange={setCigaretteUnitsPerPackage}
         />
       )}
+
+      <MgwAiProductIntakeModal
+        open={aiIntakeModalOpen && canWriteCatalog}
+        workspaceId={effectiveWorkspaceId}
+        businessSegment={resolvedSegment}
+        existingProducts={products}
+        selectableCategories={selectableCategoryNames}
+        onCreateProduct={onCreateProduct}
+        onSaveAdegaIntegratedProduct={
+          useAdegaIntegratedFlow ? onSaveAdegaIntegratedProduct : undefined
+        }
+        onBatchCompleted={refreshCustomCatalog}
+        onClose={() => setAiIntakeModalOpen(false)}
+      />
 
       {isAdega ? (
         <AdegaComboFormModal
