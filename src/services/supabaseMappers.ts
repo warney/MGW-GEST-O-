@@ -257,6 +257,7 @@ export interface SupabaseSaleRow {
   sale_origin?: string | null;
   online_order_id?: string | null;
   delivery_fee?: number | string | null;
+  fulfillment_type?: string | null;
   customer_id?: string | null;
   customer_name?: string | null;
   customer_address?: string | null;
@@ -811,6 +812,7 @@ export function mapSaleRow(row: SupabaseSaleRow): SaleRecord {
       row.delivery_fee !== undefined && row.delivery_fee !== null
         ? Number(row.delivery_fee) || 0
         : 0,
+    fulfillmentType: row.fulfillment_type === 'delivery' ? 'delivery' : 'pickup',
     customerId: typeof row.customer_id === 'string' && row.customer_id.trim() ? row.customer_id : null,
     customerName: String(row.customer_name || '').trim(),
     customerAddress: String(row.customer_address || '').trim(),
@@ -857,6 +859,7 @@ export function buildSalePayloadForSupabase(
   sale_origin: SaleOrigin;
   online_order_id: string | null;
   delivery_fee: number;
+  fulfillment_type: 'delivery' | 'pickup';
   customer_id: string | null;
   customer_name: string;
   customer_address: string;
@@ -911,6 +914,7 @@ export function buildSalePayloadForSupabase(
     sale_origin: input.saleOrigin === 'online' ? 'online' : 'manual',
     online_order_id: input.onlineOrderId ?? null,
     delivery_fee: roundCurrency(Math.max(0, Number(input.deliveryFee || 0))),
+    fulfillment_type: input.fulfillmentType === 'delivery' ? 'delivery' : 'pickup',
     customer_id:
       typeof input.customerId === 'string' && input.customerId.trim().length > 0
         ? input.customerId.trim()
