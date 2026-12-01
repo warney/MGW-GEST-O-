@@ -86,31 +86,7 @@ function MgwLoginBrandMark() {
   );
 }
 
-function GoogleIconMark() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
-      <path
-        fill="#4285F4"
-        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47a5.53 5.53 0 0 1-2.4 3.63v3.01h3.88c2.27-2.09 3.54-5.17 3.54-8.88Z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.96-1.07 7.95-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.07 1.15-3.13 0-5.78-2.11-6.73-4.96H1.27v3.11A12 12 0 0 0 12 24Z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.27 14.27A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.37-2.27V6.62H1.27A12 12 0 0 0 0 12c0 1.94.46 3.78 1.27 5.38l4-3.11Z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.23 0 12 0 7.31 0 3.25 2.69 1.27 6.62l4 3.11c.95-2.85 3.6-4.96 6.73-4.96Z"
-      />
-    </svg>
-  );
-}
-
 export function LoginScreen({
-  onGoogleLogin,
   onEmailLogin,
   onRegister,
   onPasswordReset,
@@ -888,46 +864,6 @@ export function LoginScreen({
                 </div>
               </form>
             )}
-          </div>
-        )}
-
-        {mode !== 'reset' && (
-          <div className={supportsEmailAuth ? 'mt-5' : ''}>
-            {supportsEmailAuth && (
-              <div className="relative flex items-center justify-center mb-4" aria-hidden="true">
-                <div className="w-full border-t border-[#E8EAF0]" />
-                <span className="bg-white px-3 text-[11px] font-medium text-[#778094] shrink-0">
-                  ou
-                </span>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                setLocalError(null);
-                setMessage(null);
-                void onGoogleLogin();
-              }}
-              disabled={busy}
-              className={
-                supportsEmailAuth
-                  ? 'w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-white border border-[#E8EAF0] hover:bg-[#F5F6FA] hover:border-[#D5D9E2] text-[#172033] font-semibold text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#172033]'
-                  : 'w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#172033] font-bold text-sm shadow-[0_6px_18px_rgba(245,185,0,0.28)] flex items-center justify-center gap-2.5 cursor-pointer transition-all disabled:opacity-60 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#172033]'
-              }
-            >
-              {isSigningIn ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                  <span>Conectando...</span>
-                </>
-              ) : (
-                <>
-                  <GoogleIconMark />
-                  <span>Continuar com Google</span>
-                </>
-              )}
-            </button>
           </div>
         )}
 
