@@ -2185,6 +2185,10 @@ export default function App() {
         combos={combos}
         deliveryCustomers={deliveryCustomers}
         deliveryCustomerAddresses={deliveryCustomerAddresses}
+        deliveryRegions={deliveryRegions}
+        deliveryPricingSettings={deliveryPricingSettings}
+        digitalMenuSettings={digitalMenuSettings}
+        timezone={settings.timezone}
         businessSegment={activeSegment}
         balances={inventory.balances}
         packagingConversions={inventory.packagingConversions}
