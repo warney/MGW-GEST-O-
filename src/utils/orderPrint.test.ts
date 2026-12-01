@@ -68,6 +68,8 @@ test('buildPrintableOrderDocument formats delivery receipt with Dinheiro change 
   assert.equal(doc.showPrices, true);
   assert.equal(doc.deliveryAddress, 'Rua Amazonas, 210 - Centro');
   assert.equal(doc.deliveryReference, 'Portão preto');
+  assert.equal(doc.deliveryFeeFormatted, 'R$ 5,00');
+  assert.equal(doc.hasDeliveryFee, true);
   assert.equal(doc.lines[0].note, 'Sem cebola');
   assert.ok(doc.lines[0].unitPriceFormatted.includes('24,00'));
   assert.equal(doc.customerNote, 'Entregar na portaria');
