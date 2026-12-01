@@ -328,7 +328,7 @@ export function buildPrintableOrderDocument(
   const documentKind: PrintableDocumentKind = source.documentKind ?? 'online_order';
   const isQuickSale = documentKind === 'quick_sale';
   const showPrices = isQuickSale ? true : mode === 'complete';
-  const isDelivery = !isQuickSale && source.fulfillmentType === 'delivery';
+  const isDelivery = source.fulfillmentType === 'delivery';
 
   const changeForNumber =
     source.paymentMethod === 'Dinheiro' &&
@@ -394,14 +394,16 @@ export function buildPrintableOrderDocument(
         : 'COMANDA DO PEDIDO',
     showPrices,
     fulfillmentLabel: isQuickSale
-      ? 'VENDA RÁPIDA'
+      ? isDelivery ? 'VENDA RÁPIDA · ENTREGA' : 'VENDA RÁPIDA · RETIRADA'
       : isDelivery
         ? 'ENTREGA'
         : 'RETIRADA NO BALCÃO',
     isDelivery,
     customerName: (source.customerName || '').trim(),
     customerPhone: (source.customerPhone || '').trim(),
-    deliveryAddress: isDelivery ? (source.deliveryAddress || '').trim() : '',
+    deliveryAddress: isDelivery
+      ? (isQuickSale ? customerAddressLine : source.deliveryAddress || '').trim()
+      : '',
     deliveryReference: isDelivery ? (source.deliveryReference || '').trim() : '',
     customerAddress,
     customerNumber,
