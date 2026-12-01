@@ -76,6 +76,7 @@ const DEFAULT_DEV_AND_APP_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
   'https://mgwgestao.com.br',
+  'https://mgw-gestao.com.br',
   'https://app.mgwgestao.com.br',
   'https://www.mgwgestao.com.br',
   'https://mgw-gest-o.vercel.app',
