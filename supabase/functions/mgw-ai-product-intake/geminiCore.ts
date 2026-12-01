@@ -6,6 +6,7 @@ import {
 } from './validator.ts';
 
 export const GEMINI_EXTRACTION_MODEL = 'gemini-4-hydrogen' as const;
+export const GEMINI_EXTRACTION_FALLBACK_MODEL = 'gemini-3.5-flash-lite' as const;
 export const GEMINI_AUDIO_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe' as const;
 export const GEMINI_USER_AGENT_HEADER = 'aistudio-build' as const;
 
@@ -321,22 +322,48 @@ export async function runGeminiExtractionPipeline(params: {
     contents = buildUntrustedUserPrompt(params.request);
   }
 
-  const extractionRes = await callWithTransientRetry(
-    () =>
-      ai.models.generateContent({
-        model: GEMINI_EXTRACTION_MODEL,
-        contents,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema,
-          thinkingConfig: {
-            thinkingLevel: params.deps.thinkingLevelLow,
-          },
-        },
-      }),
-    sleep,
-  );
+  const extractionConfig = {
+    systemInstruction,
+    responseMimeType: 'application/json',
+    responseSchema,
+    thinkingConfig: {
+      thinkingLevel: params.deps.thinkingLevelLow,
+    },
+  };
+
+  let extractionRes: { text?: string };
+  let extractionModel: string = GEMINI_EXTRACTION_MODEL;
+  try {
+    extractionRes = await callWithTransientRetry(
+      () =>
+        ai.models.generateContent({
+          model: GEMINI_EXTRACTION_MODEL,
+          contents,
+          config: extractionConfig,
+        }),
+      sleep,
+    );
+  } catch (primaryError) {
+    // Fallback apenas para falhas transitórias/desconhecidas do provedor.
+    // Erros de chave, permissão, payload e modelo não são mascarados por fallback.
+    if (
+      !(primaryError instanceof AiIntakeGeminiError) ||
+      primaryError.code !== 'ai_upstream_error'
+    ) {
+      throw primaryError;
+    }
+
+    extractionRes = await callWithTransientRetry(
+      () =>
+        ai.models.generateContent({
+          model: GEMINI_EXTRACTION_FALLBACK_MODEL,
+          contents,
+          config: extractionConfig,
+        }),
+      sleep,
+    );
+    extractionModel = GEMINI_EXTRACTION_FALLBACK_MODEL;
+  }
 
   const rawJsonText = (extractionRes?.text ?? '').trim();
   if (!rawJsonText) {
@@ -349,7 +376,7 @@ export async function runGeminiExtractionPipeline(params: {
 
   return {
     rawJsonText,
-    model: GEMINI_EXTRACTION_MODEL,
+    model: extractionModel,
     transcription,
   };
 }
