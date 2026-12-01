@@ -6,15 +6,18 @@ import {
   Clock,
   Search,
   ShieldCheck,
+  Trash2,
   UserCheck,
   UserX,
 } from 'lucide-react';
 import { PendingIntegrationBanner } from '../components/PendingIntegrationBanner';
 import { ReasonConfirmModal } from '../components/ReasonConfirmModal';
+import { AccountDeletionConfirmModal } from '../components/AccountDeletionConfirmModal';
 import { SegmentIndicator } from '../components/SegmentIndicator';
 import { StatusIndicator } from '../components/StatusIndicator';
 import {
   fetchClients,
+  deleteTestAccount,
   isPendingMigrationError,
   setMemberActiveStatus,
 } from '../services/adminApi';
@@ -57,6 +60,7 @@ export function ClientsView({
   const [clients, setClients] = useState<ClientRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
+  const [pendingAccountDeletion, setPendingAccountDeletion] = useState<ClientRecord | null>(null);
   const [pendingAction, setPendingAction] = useState<{
     membership: ClientMembershipSummary;
     nextActive: boolean;
@@ -346,6 +350,21 @@ export function ClientsView({
                 <p className="text-[11px] font-mono text-slate-500 break-all">
                   ID: {selectedClient.user_id}
                 </p>
+                {role === 'super_admin' && !selectedClient.is_platform_admin && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingAccountDeletion(selectedClient)}
+                    className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Excluir conta de teste e todos os dados
+                  </button>
+                )}
+                {selectedClient.is_platform_admin && (
+                  <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
+                    Conta administrativa protegida contra exclusão por este recurso.
+                  </p>
+                )}
               </div>
 
               {/* Registration & Access History */}
@@ -463,6 +482,24 @@ export function ClientsView({
           )}
         </div>
       </div>
+
+      <AccountDeletionConfirmModal
+        open={Boolean(pendingAccountDeletion)}
+        accountName={pendingAccountDeletion?.full_name || ''}
+        email={pendingAccountDeletion?.email || ''}
+        establishmentCount={pendingAccountDeletion?.memberships.length || 0}
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingAccountDeletion(null)}
+        onConfirm={async (reason) => {
+          if (!pendingAccountDeletion) return;
+          const targetUserId = pendingAccountDeletion.user_id;
+          await deleteTestAccount(targetUserId, reason);
+          setPendingAccountDeletion(null);
+          setSelectedClient(null);
+          await loadClients(search, page);
+        }}
+      />
 
       <ReasonConfirmModal
         open={Boolean(pendingAction)}
