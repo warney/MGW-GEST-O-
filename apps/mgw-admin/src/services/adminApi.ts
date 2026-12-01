@@ -789,3 +789,48 @@ export interface TenantDeletionRequestRecord {
 export async function fetchTenantDeletionRequest(tenantId:string):Promise<TenantDeletionRequestRecord|null> {
   return callRpc('admin_get_tenant_deletion_request',{p_tenant_id:tenantId});
 }
+
+
+export interface TestAccountDeletionScope {
+  userId: string;
+  email: string;
+  fullName: string;
+  tenantIds: string[];
+  tenantCount: number;
+  eligible: boolean;
+}
+
+export async function fetchTestAccountDeletionScope(userId: string): Promise<TestAccountDeletionScope> {
+  return callRpc('admin_get_test_account_deletion_scope', { p_user_id: userId });
+}
+
+export async function deleteTestAccount(userId: string, reason: string): Promise<{
+  ok: boolean;
+  userId: string;
+  deletedTenantCount: number;
+  removedStorageFiles: number;
+  authUserDeleted: boolean;
+}> {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.functions.invoke('admin-delete-test-account', {
+    body: {
+      userId,
+      confirmation: 'EXCLUIR CONTA DE TESTE',
+      reason,
+    },
+  });
+  if (error) {
+    const details = data && typeof data === 'object' && 'error' in data
+      ? String((data as { error: unknown }).error)
+      : error.message;
+    throw new Error(details || 'Não foi possível concluir a exclusão definitiva.');
+  }
+  if (!data?.ok) throw new Error(data?.error || 'O servidor não confirmou a exclusão definitiva.');
+  return data as {
+    ok: boolean;
+    userId: string;
+    deletedTenantCount: number;
+    removedStorageFiles: number;
+    authUserDeleted: boolean;
+  };
+}
