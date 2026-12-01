@@ -365,6 +365,16 @@ export function buildPrintableOrderDocument(
   const saleDateFormatted = source.saleDate ? formatDateBR(source.saleDate) : '';
   const createdAtFormatted = formatDateTimeBR(source.createdAtMs);
   const deliveryFee = roundCurrency(Math.max(0, Number(source.deliveryFee || 0)));
+  const totalAmount = isQuickSale
+    ? roundCurrency(
+        Math.max(
+          0,
+          source.subtotalAmount -
+            (discountNumber ?? 0) +
+            deliveryFee,
+        ),
+      )
+    : roundCurrency(source.totalAmount);
 
   return {
     documentKind,
@@ -409,7 +419,7 @@ export function buildPrintableOrderDocument(
     deliveryFeeFormatted:
       deliveryFee <= 0 ? 'Grátis' : formatCurrencyBRL(deliveryFee),
     hasDeliveryFee: deliveryFee > 0,
-    totalFormatted: formatCurrencyBRL(source.totalAmount),
+    totalFormatted: formatCurrencyBRL(totalAmount),
     customerNote: (source.customerNote || '').trim(),
     lines: source.items.map((item) => ({
       id: item.id,
