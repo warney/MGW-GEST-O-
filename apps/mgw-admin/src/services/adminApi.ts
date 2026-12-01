@@ -820,10 +820,19 @@ export async function deleteTestAccount(userId: string, reason: string): Promise
     },
   });
   if (error) {
-    const details = data && typeof data === 'object' && 'error' in data
+    let details = data && typeof data === 'object' && 'error' in data
       ? String((data as { error: unknown }).error)
-      : error.message;
-    throw new Error(details || 'Não foi possível concluir a exclusão definitiva.');
+      : '';
+    const context = (error as { context?: Response }).context;
+    if (!details && context && typeof context.json === 'function') {
+      try {
+        const payload = await context.clone().json() as { error?: unknown };
+        details = typeof payload?.error === 'string' ? payload.error : '';
+      } catch {
+        details = '';
+      }
+    }
+    throw new Error(details || error.message || 'Não foi possível concluir a exclusão definitiva.');
   }
   if (!data?.ok) throw new Error(data?.error || 'O servidor não confirmou a exclusão definitiva.');
   return data as {
