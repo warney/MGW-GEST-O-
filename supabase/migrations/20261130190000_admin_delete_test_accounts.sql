@@ -34,7 +34,7 @@ create or replace function public.admin_set_test_account_flag(
 language plpgsql
 security definer
 set search_path = pg_catalog, public, auth
-as $
+as $$
 declare
   v_admin public.platform_admins%rowtype;
   v_email text;
@@ -79,14 +79,14 @@ begin
   );
   return jsonb_build_object('ok', true, 'userId', p_user_id, 'testAccount', p_active);
 end;
-$;
+$$;
 
 create or replace function public.admin_list_test_account_flags()
 returns jsonb
 language plpgsql
 security definer
 set search_path = pg_catalog, public, auth
-as $
+as $$
 declare
   v_admin public.platform_admins%rowtype;
   v_items jsonb;
@@ -104,7 +104,7 @@ begin
   where f.active = true;
   return v_items;
 end;
-$;
+$$;
 
 create or replace function public.admin_get_test_account_deletion_scope(
   p_user_id uuid
