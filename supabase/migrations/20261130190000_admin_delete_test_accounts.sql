@@ -15,6 +15,97 @@ create table if not exists public.admin_test_account_storage_cleanup (
 alter table public.admin_test_account_storage_cleanup enable row level security;
 revoke all on public.admin_test_account_storage_cleanup from public, anon, authenticated;
 
+
+create table if not exists public.admin_test_account_flags (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  marked_by uuid not null,
+  marked_at timestamptz not null default now(),
+  reason text not null,
+  active boolean not null default true
+);
+alter table public.admin_test_account_flags enable row level security;
+revoke all on public.admin_test_account_flags from public, anon, authenticated;
+
+create or replace function public.admin_set_test_account_flag(
+  p_user_id uuid,
+  p_active boolean,
+  p_reason text
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, auth
+as $
+declare
+  v_admin public.platform_admins%rowtype;
+  v_email text;
+  v_reason text := left(btrim(coalesce(p_reason, '')), 500);
+begin
+  v_admin := public.assert_platform_admin(array['super_admin'], true);
+  if p_user_id is null or p_user_id = v_admin.user_id then
+    raise exception 'Selecione uma conta válida.';
+  end if;
+  if char_length(v_reason) < 3 then raise exception 'Informe o motivo da classificação.'; end if;
+  select lower(email) into v_email from auth.users where id = p_user_id;
+  if not found then raise exception 'Conta não encontrada.'; end if;
+
+  if p_active then
+    if exists(select 1 from public.platform_admins where user_id = p_user_id) then
+      raise exception 'Contas administrativas não podem ser classificadas como teste.';
+    end if;
+    if exists(select 1 from public.mgw_partners where user_id = p_user_id) then
+      raise exception 'Contas MGW Parceiros não podem ser classificadas como teste por este recurso.';
+    end if;
+    insert into public.admin_test_account_flags(user_id, marked_by, reason, active, marked_at)
+    values (p_user_id, v_admin.user_id, v_reason, true, now())
+    on conflict (user_id) do update
+      set marked_by = excluded.marked_by,
+          reason = excluded.reason,
+          active = true,
+          marked_at = now();
+  else
+    update public.admin_test_account_flags set active = false, reason = v_reason, marked_by = v_admin.user_id
+    where user_id = p_user_id;
+  end if;
+
+  perform public.write_platform_audit_log(
+    v_admin,
+    case when p_active then 'test_account_marked' else 'test_account_unmarked' end,
+    'auth_user',
+    p_user_id::text,
+    jsonb_build_object('email', coalesce(v_email, ''), 'testAccount', not p_active),
+    jsonb_build_object('email', coalesce(v_email, ''), 'testAccount', p_active),
+    v_reason,
+    jsonb_build_object('source', 'mgw_admin_clients')
+  );
+  return jsonb_build_object('ok', true, 'userId', p_user_id, 'testAccount', p_active);
+end;
+$;
+
+create or replace function public.admin_list_test_account_flags()
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, auth
+as $
+declare
+  v_admin public.platform_admins%rowtype;
+  v_items jsonb;
+begin
+  v_admin := public.assert_platform_admin(array['super_admin'], false);
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'userId', f.user_id,
+    'email', lower(u.email),
+    'markedAt', f.marked_at,
+    'reason', f.reason
+  ) order by f.marked_at desc), '[]'::jsonb)
+  into v_items
+  from public.admin_test_account_flags f
+  join auth.users u on u.id = f.user_id
+  where f.active = true;
+  return v_items;
+end;
+$;
+
 create or replace function public.admin_get_test_account_deletion_scope(
   p_user_id uuid
 ) returns jsonb
@@ -37,6 +128,10 @@ begin
     into v_email, v_name
   from auth.users where id = p_user_id for update;
   if not found then raise exception 'Conta não encontrada no Supabase Auth.'; end if;
+
+  if not exists(select 1 from public.admin_test_account_flags where user_id = p_user_id and active = true) then
+    raise exception 'Esta conta ainda não foi marcada explicitamente como conta de teste no MGW ADMIN.';
+  end if;
 
   if exists(select 1 from public.platform_admins where user_id = p_user_id) then
     raise exception 'Contas administrativas da MGW são protegidas e não podem ser excluídas por este recurso.';
@@ -216,6 +311,10 @@ begin
 end;
 $$;
 
+revoke all on function public.admin_set_test_account_flag(uuid,boolean,text) from public, anon;
+revoke all on function public.admin_list_test_account_flags() from public, anon;
+grant execute on function public.admin_set_test_account_flag(uuid,boolean,text) to authenticated;
+grant execute on function public.admin_list_test_account_flags() to authenticated;
 revoke all on function public.admin_get_test_account_deletion_scope(uuid) from public, anon;
 revoke all on function public.admin_delete_test_account(uuid, text, text) from public, anon;
 revoke all on function public.admin_mark_test_account_storage_cleaned(uuid, uuid) from public, anon;
