@@ -294,6 +294,7 @@ function LanchoneteSaleModal({
     } else {
       setDate(getLocalTodayDate());
       setPaymentMethod('Pix');
+      setFulfillmentType('pickup');
       setNote('');
       setCustomerId(null);
       setCustomerName('');
