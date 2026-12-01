@@ -268,7 +268,7 @@ export function fromSaleRecord(
     documentKind: 'quick_sale',
     orderNumber: sale.onlineOrderNumber ?? 0,
     status: sale.status === 'cancelled' ? 'cancelled' : 'completed',
-    fulfillmentType: 'pickup',
+    fulfillmentType: sale.fulfillmentType ?? (deliveryFee > 0 ? 'delivery' : 'pickup'),
     paymentMethod: normalizePaymentMethod(sale.paymentMethod),
     changeFor: null,
     subtotalAmount: resolvedSubtotal,
