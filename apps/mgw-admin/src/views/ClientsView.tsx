@@ -18,6 +18,8 @@ import { StatusIndicator } from '../components/StatusIndicator';
 import {
   fetchClients,
   deleteTestAccount,
+  fetchTestAccountFlags,
+  setTestAccountFlag,
   isPendingMigrationError,
   setMemberActiveStatus,
 } from '../services/adminApi';
@@ -61,6 +63,8 @@ export function ClientsView({
   const [total, setTotal] = useState(0);
   const [selectedClient, setSelectedClient] = useState<ClientRecord | null>(null);
   const [pendingAccountDeletion, setPendingAccountDeletion] = useState<ClientRecord | null>(null);
+  const [testAccountIds, setTestAccountIds] = useState<Set<string>>(() => new Set());
+  const [pendingTestFlag, setPendingTestFlag] = useState<{ client: ClientRecord; active: boolean } | null>(null);
   const [pendingAction, setPendingAction] = useState<{
     membership: ClientMembershipSummary;
     nextActive: boolean;
@@ -70,9 +74,13 @@ export function ClientsView({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchClients(query, PAGE_SIZE, targetPage * PAGE_SIZE);
+      const [res, testFlags] = await Promise.all([
+        fetchClients(query, PAGE_SIZE, targetPage * PAGE_SIZE),
+        role === 'super_admin' ? fetchTestAccountFlags() : Promise.resolve([]),
+      ]);
       setClients(res.items);
       setTotal(res.total);
+      setTestAccountIds(new Set(testFlags.map((flag) => flag.userId)));
       setSelectedClient((prev) => {
         if (!prev) return res.items[0] ?? null;
         return res.items.find((c) => c.user_id === prev.user_id) ?? (res.items[0] ?? null);
@@ -268,7 +276,12 @@ export function ClientsView({
                               <ShieldCheck className="h-3.5 w-3.5 text-amber-600" aria-label="Admin" />
                             )}
                           </div>
-                          <div className="font-mono text-[11px] text-slate-500">{client.email}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[11px] text-slate-500">{client.email}</span>
+                            {testAccountIds.has(client.user_id) && (
+                              <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-800">Teste</span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-2.5">
                           <StatusIndicator
@@ -351,14 +364,34 @@ export function ClientsView({
                   ID: {selectedClient.user_id}
                 </p>
                 {role === 'super_admin' && !selectedClient.is_platform_admin && (
-                  <button
-                    type="button"
-                    onClick={() => setPendingAccountDeletion(selectedClient)}
-                    className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Excluir conta de teste e todos os dados
-                  </button>
+                  <div className="mt-2 space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setPendingTestFlag({ client: selectedClient, active: !testAccountIds.has(selectedClient.user_id) })}
+                      className={`inline-flex w-full items-center justify-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer ${
+                        testAccountIds.has(selectedClient.user_id)
+                          ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {testAccountIds.has(selectedClient.user_id) ? 'Remover classificação de teste' : 'Marcar conta como teste'}
+                    </button>
+                    {testAccountIds.has(selectedClient.user_id) ? (
+                      <button
+                        type="button"
+                        onClick={() => setPendingAccountDeletion(selectedClient)}
+                        className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Excluir conta de teste e todos os dados
+                      </button>
+                    ) : (
+                      <p className="text-[11px] leading-relaxed text-slate-500">
+                        A exclusão definitiva só fica disponível depois de marcar explicitamente esta conta como teste.
+                      </p>
+                    )}
+                  </div>
                 )}
                 {selectedClient.is_platform_admin && (
                   <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-[11px] text-amber-800">
@@ -482,6 +515,27 @@ export function ClientsView({
           )}
         </div>
       </div>
+
+      <ReasonConfirmModal
+        open={Boolean(pendingTestFlag)}
+        title={pendingTestFlag?.active ? 'Marcar conta como teste' : 'Remover classificação de teste'}
+        description={pendingTestFlag
+          ? pendingTestFlag.active
+            ? `Confirma classificar ${pendingTestFlag.client.email} como conta de teste? Somente contas classificadas explicitamente poderão ser excluídas por este fluxo.`
+            : `Confirma remover a classificação de teste de ${pendingTestFlag.client.email}? A exclusão ficará bloqueada até nova classificação.`
+          : ''}
+        confirmLabel={pendingTestFlag?.active ? 'Marcar como teste' : 'Remover classificação'}
+        tone={pendingTestFlag?.active ? 'warning' : 'accent'}
+        mfaVerified={mfaVerified}
+        onRequestMfa={onRequestMfa}
+        onClose={() => setPendingTestFlag(null)}
+        onConfirm={async (reason) => {
+          if (!pendingTestFlag) return;
+          await setTestAccountFlag(pendingTestFlag.client.user_id, pendingTestFlag.active, reason);
+          setPendingTestFlag(null);
+          await loadClients(search, page);
+        }}
+      />
 
       <AccountDeletionConfirmModal
         open={Boolean(pendingAccountDeletion)}
