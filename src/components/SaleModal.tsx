@@ -322,8 +322,6 @@ function LanchoneteSaleModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  if (!isOpen || typeof document === 'undefined') return null;
-
   function addComboToCart(combo: ComboRecord) {
     setError(null);
     setDraftItems((prev) => {
@@ -459,6 +457,8 @@ function LanchoneteSaleModal({
       .flatMap((region) => region.neighborhoods))).sort((a, b) => a.localeCompare(b, 'pt-BR')),
     [deliveryRegions],
   );
+
+  if (!isOpen || typeof document === 'undefined') return null;
 
   function applyAddressFromDeliveryCustomer(addr: DeliveryCustomerAddressRecord | null) {
     if (!addr) {
