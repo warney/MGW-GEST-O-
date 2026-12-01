@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.admin-partner-pix]
 verify_jwt = false
+
+[functions.admin-delete-test-account]
+verify_jwt = false
