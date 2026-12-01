@@ -413,7 +413,10 @@ export function OrderPrintModal({
                   </div>
                 )}
                 {(doc.isDelivery || doc.hasDeliveryFee) && (
-                  <div className="flex justify-between gap-2">
+                  <div
+                    data-testid="delivery-fee-row"
+                    className="flex justify-between gap-2 font-bold"
+                  >
                     <span>Taxa de entrega</span>
                     <span className="tabular-nums">
                       {doc.deliveryFeeFormatted}
