@@ -139,7 +139,7 @@ begin
   -- returned by the guarded scope RPC; never accept tenant IDs from the browser.
   for v_tenant_id in
     select value::uuid
-    from jsonb_array_elements_text(coalesce(v_scope->'tenantIds', '[]'::jsonb)) as value
+    from jsonb_array_elements_text(coalesce(v_scope->'tenantIds', '[]'::jsonb)) as tenant_ids(value)
   loop
     if exists(select 1 from public.tenants where id = v_tenant_id) then
       insert into public.tenant_deletion_requests(
