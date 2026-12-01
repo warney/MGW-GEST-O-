@@ -19,8 +19,12 @@ import {
   type ComboRecord,
   type DeliveryCustomerAddressRecord,
   type DeliveryCustomerRecord,
+  type DeliveryPricingSettings,
+  type DeliveryRegionRecord,
+  type DigitalMenuSettings,
   type InventoryBalanceRecord,
   type InventoryPackagingConversionRecord,
+  type OnlineOrderFulfillment,
   normalizePaymentMethod,
   PAYMENT_METHODS,
   type PaymentMethod,
@@ -41,6 +45,7 @@ import {
   roundCurrency,
 } from '../utils/finance';
 import { formatCustomerPhoneBR, normalizeCustomerPhone } from '../utils/deliveryCustomers';
+import { resolveDeliveryCoverageAndFee } from '../utils/deliveryRegions';
 import { fromSaleRecord, type PrintPaperFormat } from '../utils/orderPrint';
 import { AdegaSaleModal } from './AdegaSaleModal';
 import { OrderPrintModal } from './OrderPrintModal';
@@ -56,6 +61,10 @@ interface SaleModalProps {
   combos: ComboRecord[];
   deliveryCustomers?: DeliveryCustomerRecord[];
   deliveryCustomerAddresses?: DeliveryCustomerAddressRecord[];
+  deliveryRegions?: DeliveryRegionRecord[];
+  deliveryPricingSettings?: DeliveryPricingSettings;
+  digitalMenuSettings?: DigitalMenuSettings;
+  timezone?: string;
   businessSegment?: BusinessSegment;
   balances?: InventoryBalanceRecord[];
   packagingConversions?: InventoryPackagingConversionRecord[];
@@ -142,6 +151,10 @@ function LanchoneteSaleModal({
   combos,
   deliveryCustomers = [],
   deliveryCustomerAddresses = [],
+  deliveryRegions = [],
+  deliveryPricingSettings,
+  digitalMenuSettings,
+  timezone,
   onClose,
   onSubmit,
   onRequestPrintSale,
@@ -170,6 +183,7 @@ function LanchoneteSaleModal({
   const [draftItems, setDraftItems] = useState<SaleOrderDraftItem[]>([]);
   const [date, setDate] = useState(getLocalTodayDate());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Pix');
+  const [fulfillmentType, setFulfillmentType] = useState<OnlineOrderFulfillment>('pickup');
   const [note, setNote] = useState('');
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState('');
@@ -234,6 +248,7 @@ function LanchoneteSaleModal({
   function resetFormForNewSale() {
     setDate(getLocalTodayDate());
     setPaymentMethod('Pix');
+    setFulfillmentType('pickup');
     setNote('');
     setDraftItems([]);
     setCustomerId(null);
@@ -260,6 +275,7 @@ function LanchoneteSaleModal({
     if (editingSale) {
       setDate(editingSale.date);
       setPaymentMethod(normalizePaymentMethod(editingSale.paymentMethod));
+      setFulfillmentType(editingSale.fulfillmentType ?? (Number(editingSale.deliveryFee || 0) > 0 ? 'delivery' : 'pickup'));
       setNote(editingSale.note);
       setCustomerId(editingSale.customerId ?? null);
       setCustomerName(editingSale.customerName || '');
@@ -414,6 +430,35 @@ function LanchoneteSaleModal({
     { totalAmount: 0, xSaladaCount: 0, combosCount: 0 },
   );
 
+  const deliveryResolution = useMemo(
+    () => resolveDeliveryCoverageAndFee({
+      fulfillmentType,
+      neighborhood: customerNeighborhood,
+      address: [customerAddress, customerNumber, customerComplement].filter(Boolean).join(' '),
+      subtotal: orderTotals.totalAmount,
+      menuSettings: {
+        deliveryFee: digitalMenuSettings?.deliveryFee ?? 0,
+        minimumOrderAmount: digitalMenuSettings?.minimumOrderAmount ?? 0,
+      },
+      pricingSettings: deliveryPricingSettings ?? null,
+      regions: deliveryRegions,
+      timezone,
+    }),
+    [fulfillmentType, customerNeighborhood, customerAddress, customerNumber,
+      customerComplement, orderTotals.totalAmount, digitalMenuSettings,
+      deliveryPricingSettings, deliveryRegions, timezone],
+  );
+  const deliveryFee = fulfillmentType === 'delivery' && deliveryResolution.available
+    ? deliveryResolution.appliedDeliveryFee
+    : 0;
+  const saleTotal = roundCurrency(orderTotals.totalAmount + deliveryFee);
+  const neighborhoodOptions = useMemo(
+    () => Array.from(new Set(deliveryRegions
+      .filter((region) => region.status === 'active' && !region.isTemporarilySuspended)
+      .flatMap((region) => region.neighborhoods))).sort((a, b) => a.localeCompare(b, 'pt-BR')),
+    [deliveryRegions],
+  );
+
   function applyAddressFromDeliveryCustomer(addr: DeliveryCustomerAddressRecord | null) {
     if (!addr) {
       setCustomerAddress('');
@@ -462,20 +507,29 @@ function LanchoneteSaleModal({
 
     let payload: SaleInput;
     try {
-      payload = buildSaleInputFromOrder(
-        draftItems,
-        date,
-        paymentMethod,
-        note.trim(),
-        {
-          customerId,
-          customerName,
-          customerAddress,
-          customerNumber,
-          customerNeighborhood,
-          customerComplement,
-        },
-      );
+      if (fulfillmentType === 'delivery' && !deliveryResolution.available) {
+        throw new Error(deliveryResolution.message);
+      }
+      payload = {
+        ...buildSaleInputFromOrder(
+          draftItems,
+          date,
+          paymentMethod,
+          note.trim(),
+          {
+            customerId,
+            customerName,
+            customerAddress,
+            customerNumber,
+            customerNeighborhood,
+            customerComplement,
+          },
+        ),
+        fulfillmentType,
+        deliveryFee,
+        subtotalAmount: orderTotals.totalAmount,
+        totalAmount: saleTotal,
+      };
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Dados inválidos na venda.');
       return;
@@ -493,14 +547,14 @@ function LanchoneteSaleModal({
       const now = Date.now();
       const totalAmount =
         payload.items && payload.items.length > 0
-          ? roundCurrency(payload.items.reduce((acc, i) => acc + i.lineTotal, 0))
+          ? roundCurrency(payload.items.reduce((acc, i) => acc + i.lineTotal, 0) + Number(payload.deliveryFee || 0))
           : calculateSaleTotal(payload.quantity, payload.unitPrice);
 
       const resolvedSale: SaleRecord = saved ?? {
         id: `local_sale_${now}`,
         ownerId: '',
         ...payload,
-        totalAmount,
+        totalAmount: payload.totalAmount ?? totalAmount,
         saleOrigin: payload.saleOrigin ?? 'manual',
         createdAtMs: now,
         updatedAtMs: now,
@@ -1006,7 +1060,7 @@ function LanchoneteSaleModal({
                 data-testid="sale-computed-total"
                 className="text-lg font-extrabold text-[#172033] font-mono tabular-nums"
               >
-                {formatCurrencyBRL(orderTotals.totalAmount)}
+                {formatCurrencyBRL(saleTotal)}
               </span>
             </div>
           </div>
@@ -1049,6 +1103,20 @@ function LanchoneteSaleModal({
                 ))}
               </select>
             </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E8EAF0] bg-white p-3.5 space-y-2.5">
+            <p className="text-xs font-bold text-[#172033]">Tipo de atendimento</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => setFulfillmentType('pickup')} aria-pressed={fulfillmentType === 'pickup'} className={`min-h-[44px] rounded-xl border text-sm font-bold ${fulfillmentType === 'pickup' ? 'bg-[#F5B900] border-[#F5B900] text-[#172033]' : 'border-[#E8EAF0] text-[#4B5563]'}`}>Retirada</button>
+              <button type="button" onClick={() => setFulfillmentType('delivery')} aria-pressed={fulfillmentType === 'delivery'} className={`min-h-[44px] rounded-xl border text-sm font-bold ${fulfillmentType === 'delivery' ? 'bg-[#F5B900] border-[#F5B900] text-[#172033]' : 'border-[#E8EAF0] text-[#4B5563]'}`}>Entrega</button>
+            </div>
+            {fulfillmentType === 'delivery' && (
+              <div className={`text-xs ${deliveryResolution.available ? 'text-[#166534]' : 'text-[#B45309]'}`}>
+                {deliveryResolution.message}
+                {deliveryResolution.available && <span className="block mt-1 font-bold">Taxa: {formatCurrencyBRL(deliveryFee)}</span>}
+              </div>
+            )}
           </div>
 
           {/* Optional Customer Identification */}
@@ -1260,12 +1328,16 @@ function LanchoneteSaleModal({
                   <input
                     id="sale-customer-neighborhood"
                     type="text"
+                    list="sale-delivery-neighborhood-options"
                     maxLength={120}
-                    placeholder="Ex.: Centro"
+                    placeholder="Selecione ou digite o bairro"
                     value={customerNeighborhood}
                     onChange={(e) => setCustomerNeighborhood(e.target.value)}
                     className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E5E7EB] focus:border-[#EAB308] focus:outline-none text-sm text-[#111827] placeholder:text-[#6B7280]"
                   />
+                  <datalist id="sale-delivery-neighborhood-options">
+                    {neighborhoodOptions.map((neighborhood) => <option key={neighborhood} value={neighborhood} />)}
+                  </datalist>
                 </div>
 
                 <div>
