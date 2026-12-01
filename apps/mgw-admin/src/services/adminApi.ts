@@ -834,3 +834,27 @@ export async function deleteTestAccount(userId: string, reason: string): Promise
     authUserDeleted: boolean;
   };
 }
+
+
+export interface TestAccountFlagRecord {
+  userId: string;
+  email: string;
+  markedAt: string;
+  reason: string;
+}
+
+export async function fetchTestAccountFlags(): Promise<TestAccountFlagRecord[]> {
+  return callRpc('admin_list_test_account_flags');
+}
+
+export async function setTestAccountFlag(userId: string, active: boolean, reason: string): Promise<{
+  ok: boolean;
+  userId: string;
+  testAccount: boolean;
+}> {
+  return callRpc('admin_set_test_account_flag', {
+    p_user_id: userId,
+    p_active: active,
+    p_reason: reason,
+  });
+}
