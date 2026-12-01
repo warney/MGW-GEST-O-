@@ -135,21 +135,12 @@ begin
   v_scope := public.admin_get_test_account_deletion_scope(p_user_id);
   select lower(email) into v_email from auth.users where id = p_user_id;
 
-  -- Persist storage prefixes before deleting tenant rows so an interrupted
-  -- Storage cleanup can be safely retried from MGW Admin.
+  -- Scope was validated before the first mutation. Process only tenant IDs
+  -- returned by the guarded scope RPC; never accept tenant IDs from the browser.
   for v_tenant_id in
-    select tm.tenant_id
-    from public.tenant_members tm
-    where tm.user_id = p_user_id
-    group by tm.tenant_id
+    select value::uuid
+    from jsonb_array_elements_text(coalesce(v_scope->'tenantIds', '[]'::jsonb)) as value
   loop
-    insert into public.admin_test_account_storage_cleanup(
-      target_user_id, tenant_id, storage_prefix, created_by
-    ) values (
-      p_user_id, v_tenant_id, 'tenants/' || v_tenant_id::text, v_admin.user_id
-    )
-    on conflict (target_user_id, tenant_id) do nothing;
-
     if exists(select 1 from public.tenants where id = v_tenant_id) then
       insert into public.tenant_deletion_requests(
         tenant_id, requested_by, requested_by_email, reason, retention_until
@@ -166,6 +157,16 @@ begin
         'EXCLUIR DEFINITIVAMENTE',
         v_reason
       );
+
+      -- This queue deliberately has no FK to tenants: it survives the purge
+      -- and enables safe retry of Storage deletion after the DB transaction.
+      insert into public.admin_test_account_storage_cleanup(
+        target_user_id, tenant_id, storage_prefix, created_by
+      ) values (
+        p_user_id, v_tenant_id, 'tenants/' || v_tenant_id::text, v_admin.user_id
+      )
+      on conflict (target_user_id, tenant_id) do nothing;
+
       v_deleted_tenants := array_append(v_deleted_tenants, v_tenant_id);
     end if;
   end loop;
