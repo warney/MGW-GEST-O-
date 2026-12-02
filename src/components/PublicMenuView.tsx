@@ -22,7 +22,9 @@ import {
   PlusCircle,
   QrCode,
   RefreshCw,
+  Repeat2,
   Search,
+  TrendingUp,
   Share2,
   ShieldAlert,
   ShoppingBag,
@@ -40,6 +42,7 @@ import { PublicMenuPromoCarousel } from './DigitalMenuPromoBanners';
 import {
   createPublicOnlineOrder,
   fetchPublicDigitalMenu,
+  fetchPublicMenuMerchandising,
   fetchPublicOrderByToken,
 } from '../services/dataService';
 import { resolvePublicStoreSegmentConfig } from '../services/segmentEngine';
@@ -51,6 +54,7 @@ import type {
   PublicCatalogCombo,
   PublicCatalogProduct,
   PublicDigitalMenuPayload,
+  PublicMenuMerchandisingPayload,
 } from '../types/finance';
 import { formatCurrencyBRL } from '../utils/finance';
 import { createAdegaSaleIdempotencyKey } from '../utils/adegaSales';
@@ -77,6 +81,8 @@ import {
   buildAgeConfirmedStorageKey,
   buildCartLineKey,
   buildCartStorageKey,
+  buildCustomerHistoryTokenStorageKey,
+  parseStoredCustomerHistoryToken,
   buildPublicProductSaleOptions,
   type ComboPromoBadge,
   computeCashChangeAmount,
@@ -194,6 +200,13 @@ export function PublicMenuView({
   }, []);
 
   const [payload, setPayload] = useState<PublicDigitalMenuPayload | null>(initialPayload ?? null);
+  const [merchandising, setMerchandising] = useState<PublicMenuMerchandisingPayload>({ customerItems: [], bestSellers: [] });
+  const [historyToken, setHistoryToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    try {
+      return parseStoredCustomerHistoryToken(window.localStorage.getItem(buildCustomerHistoryTokenStorageKey(slug || 'default')));
+    } catch { return null; }
+  });
   const [loading, setLoading] = useState(initialPayload === undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -356,6 +369,18 @@ export function PublicMenuView({
     if (initialPayload !== undefined) return;
     void loadMenu();
   }, [slug, initialPayload]);
+
+  useEffect(() => {
+    if (!store) {
+      setMerchandising({ customerItems: [], bestSellers: [] });
+      return;
+    }
+    let cancelled = false;
+    void fetchPublicMenuMerchandising(store.slug, historyToken, customerPhone)
+      .then((result) => { if (!cancelled) setMerchandising(result); })
+      .catch(() => { if (!cancelled) setMerchandising((current) => ({ ...current, customerItems: [] })); });
+    return () => { cancelled = true; };
+  }, [store?.slug, historyToken, customerPhone]);
 
   const store = payload?.store ?? null;
   const products = payload?.products ?? [];
@@ -991,6 +1016,8 @@ export function PublicMenuView({
     setHasSavedProfile(false);
     try {
       window.localStorage.removeItem(CUSTOMER_PROFILE_STORAGE_KEY);
+      if (store) window.localStorage.removeItem(buildCustomerHistoryTokenStorageKey(store.slug));
+      setHistoryToken(null);
     } catch {
       // Ignora erro de storage
     }
@@ -1135,6 +1162,12 @@ export function PublicMenuView({
     try {
       const response = await createPublicOnlineOrder(payloadToSend);
       checkoutIdempotencyRef.current = null;
+      if (response.trackingToken && store) {
+        setHistoryToken(response.trackingToken);
+        try {
+          window.localStorage.setItem(buildCustomerHistoryTokenStorageKey(store.slug), response.trackingToken);
+        } catch { /* O histórico continua disponível nesta sessão. */ }
+      }
       try {
         window.localStorage.removeItem(buildCartStorageKey(store.slug));
       } catch {
@@ -2518,6 +2551,73 @@ export function PublicMenuView({
               onSelectProduct={(product) => openItemInspector({ kind: 'product', product })}
               onSelectCombo={(combo) => openItemInspector({ kind: 'combo', combo })}
             />
+
+            {merchandising.customerItems.length > 0 && (
+              <section aria-labelledby="menu-reorder-title" className="space-y-2" data-testid="menu-reorder-section">
+                <div className="flex items-center gap-2">
+                  <Repeat2 className="h-4 w-4 text-[#F5B900]" aria-hidden="true" />
+                  <h2 id="menu-reorder-title" className="text-sm font-extrabold text-white">Peça de novo</h2>
+                  <span className="text-[10px] text-[#8F98AA]">Seus pedidos anteriores</span>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [scrollbar-width:none]" aria-label="Produtos e combos comprados anteriormente">
+                  {merchandising.customerItems.slice(0, 5).map((entry) => {
+                    const product = entry.kind === 'product' ? products.find((item) => item.id === entry.refId) : undefined;
+                    const combo = entry.kind === 'combo' ? combos.find((item) => item.id === entry.refId) : undefined;
+                    const item = product || combo;
+                    if (!item) return null;
+                    return (
+                      <button key={entry.kind + ':' + entry.refId} type="button"
+                        onClick={() => product ? openItemInspector({ kind: 'product', product }) : combo && openItemInspector({ kind: 'combo', combo })}
+                        className="w-[142px] min-w-[142px] snap-start overflow-hidden rounded-xl border border-[#292E3A] bg-[#14171F] text-left transition-colors hover:border-[#F5B900]/60"
+                        aria-label={`Pedir novamente ${item.name}`}>
+                        <div className="flex h-[76px] items-center justify-center bg-[#0E1117]">
+                          {item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" className="h-full w-full object-cover" /> : <UtensilsCrossed className="h-6 w-6 text-[#737B8D]" aria-hidden="true" />}
+                        </div>
+                        <div className="space-y-1 p-2">
+                          <p className="truncate text-[11px] font-bold text-white">{item.name}</p>
+                          <p className="text-xs font-extrabold text-[#F5B900]">{formatCurrencyBRL(product ? product.unitPrice : (combo as PublicCatalogCombo).salePrice)}</p>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#C7CCD6]"><Repeat2 className="h-3 w-3" /> Comprar novamente</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {merchandising.bestSellers.length > 0 && (
+              <section aria-labelledby="menu-bestsellers-title" className="space-y-2" data-testid="menu-bestsellers-section">
+                <div className="flex items-center gap-2">
+                  <TrendingUp className="h-4 w-4 text-[#F5B900]" aria-hidden="true" />
+                  <h2 id="menu-bestsellers-title" className="text-sm font-extrabold text-white">Destaques</h2>
+                  <span className="text-[10px] text-[#8F98AA]">Mais vendidos da loja</span>
+                </div>
+                <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [scrollbar-width:none]" aria-label="Produtos e combos mais vendidos">
+                  {merchandising.bestSellers.slice(0, 5).map((entry, index) => {
+                    const product = entry.kind === 'product' ? products.find((item) => item.id === entry.refId) : undefined;
+                    const combo = entry.kind === 'combo' ? combos.find((item) => item.id === entry.refId) : undefined;
+                    const item = product || combo;
+                    if (!item) return null;
+                    return (
+                      <button key={entry.kind + ':' + entry.refId} type="button"
+                        onClick={() => product ? openItemInspector({ kind: 'product', product }) : combo && openItemInspector({ kind: 'combo', combo })}
+                        className="w-[142px] min-w-[142px] snap-start overflow-hidden rounded-xl border border-[#292E3A] bg-[#14171F] text-left transition-colors hover:border-[#F5B900]/60"
+                        aria-label={`Ver destaque ${item.name}`}>
+                        <div className="relative flex h-[76px] items-center justify-center bg-[#0E1117]">
+                          {item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" className="h-full w-full object-cover" /> : <UtensilsCrossed className="h-6 w-6 text-[#737B8D]" aria-hidden="true" />}
+                          <span className="absolute left-1.5 top-1.5 rounded-full bg-[#F5B900] px-1.5 py-0.5 text-[9px] font-black text-[#111318]">#{index + 1}</span>
+                        </div>
+                        <div className="space-y-1 p-2">
+                          <p className="truncate text-[11px] font-bold text-white">{item.name}</p>
+                          <p className="text-xs font-extrabold text-[#F5B900]">{formatCurrencyBRL(product ? product.unitPrice : (combo as PublicCatalogCombo).salePrice)}</p>
+                          <span className="text-[10px] font-semibold text-[#C7CCD6]">Mais vendido</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
 
             <div
               role="tablist"
