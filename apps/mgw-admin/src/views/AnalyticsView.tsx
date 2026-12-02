@@ -29,18 +29,33 @@ export function AnalyticsView({ refreshTrigger }: { refreshTrigger: number }) {
     setLoading(true);
     setError(null);
     const since = new Date(Date.now() - period * 86400000).toISOString();
-    const { data, error: queryError } = await getSupabaseAdminClient()
-      .from('mgw_analytics_pageviews')
-      .select('id,source,session_id,path,page_title,referrer_host,utm_source,device_type,created_at')
-      .eq('source', source)
-      .gte('created_at', since)
-      .order('created_at', { ascending: false })
-      .limit(10000);
+    const client = getSupabaseAdminClient();
+    const collected: Pageview[] = [];
+    const pageSize = 1000;
+    let offset = 0;
+    let queryError: { message: string } | null = null;
+    while (offset < 10000) {
+      const { data, error: currentError } = await client
+        .from('mgw_analytics_pageviews')
+        .select('id,source,session_id,path,page_title,referrer_host,utm_source,device_type,created_at')
+        .eq('source', source)
+        .gte('created_at', since)
+        .order('created_at', { ascending: false })
+        .range(offset, offset + pageSize - 1);
+      if (currentError) {
+        queryError = currentError;
+        break;
+      }
+      const batch = (data ?? []) as Pageview[];
+      collected.push(...batch);
+      if (batch.length < pageSize) break;
+      offset += pageSize;
+    }
     if (queryError) {
       setError(queryError.message);
       setRows([]);
     } else {
-      setRows((data ?? []) as Pageview[]);
+      setRows(collected);
     }
     setLoading(false);
   }, [period, source]);

@@ -22,7 +22,7 @@ function getSessionId(): string {
 }
 
 function classifyPath(pathname: string): AnalyticsSource | null {
-  if (/^\/(cardapio\/|pedido\/)/i.test(pathname)) return 'digital_menu';
+  if (/^\/(cardapio(?:\/|$)|pedido\/)/i.test(pathname)) return 'digital_menu';
   const publicPages = ['/', '/mgw-gestao', '/cardapio-digital', '/recursos', '/planos', '/parceiros', '/contato'];
   return publicPages.includes(pathname.replace(/\/$/, '') || '/') ? 'institutional' : null;
 }

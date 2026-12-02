@@ -10,6 +10,7 @@ function classifyPath(pathname: string): 'institutional' | 'digital_menu' | null
 test('separa visitas do site institucional e dos cardápios', () => {
   assert.equal(classifyPath('/'), 'institutional');
   assert.equal(classifyPath('/mgw-gestao'), 'institutional');
+  assert.equal(classifyPath('/cardapio'), 'digital_menu');
   assert.equal(classifyPath('/cardapio/pastelaria'), 'digital_menu');
   assert.equal(classifyPath('/cardapio/pedido/abc123'), 'digital_menu');
   assert.equal(classifyPath('/dashboard'), null);

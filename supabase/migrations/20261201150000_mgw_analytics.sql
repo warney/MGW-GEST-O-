@@ -40,12 +40,4 @@ create policy "Only super admins can read MGW analytics"
   on public.mgw_analytics_pageviews
   for select
   to authenticated
-  using (
-    exists (
-      select 1
-      from public.platform_admins pa
-      where pa.user_id = (select auth.uid())
-        and pa.active = true
-        and pa.role = 'super_admin'
-    )
-  );
+  using (public.is_platform_admin(ARRAY['super_admin']));
