@@ -401,6 +401,27 @@ test('3. Auto-identification by phone, purchase history exclusion of cancelled/r
   const ana = enriched.find((x) => x.customer.id === 'c2')!;
   assert.equal(ana.classification, 'inactive');
 
+  // O critério padrão identifica recorrência já a partir da segunda compra.
+  assert.equal(DEFAULT_CUSTOMER_CLASSIFICATION_CONFIG.recurringMinOrders, 2);
+  assert.equal(
+    classifyDeliveryCustomer({
+      validOrdersCount: 1,
+      totalSpent: 50,
+      lastOrderAtMs: nowMs - 2 * DAY_MS,
+      nowMs,
+    }),
+    'new',
+  );
+  assert.equal(
+    classifyDeliveryCustomer({
+      validOrdersCount: 2,
+      totalSpent: 90,
+      lastOrderAtMs: nowMs - DAY_MS,
+      nowMs,
+    }),
+    'recurring',
+  );
+
   const kpis = computeDeliveryCustomersKpis(enriched);
   assert.equal(kpis.totalCustomers, 2);
   assert.equal(kpis.newCustomers, 0);
