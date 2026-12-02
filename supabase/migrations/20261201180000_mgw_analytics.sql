@@ -18,7 +18,7 @@ create index if not exists mgw_analytics_pageviews_session_idx
 
 alter table public.mgw_analytics_pageviews enable row level security;
 
-revoke all on public.mgw_analytics_pageviews from public;
+revoke all on public.mgw_analytics_pageviews from public, anon, authenticated;
 grant insert on public.mgw_analytics_pageviews to anon, authenticated;
 grant select on public.mgw_analytics_pageviews to authenticated;
 
