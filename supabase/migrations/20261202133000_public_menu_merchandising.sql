@@ -38,7 +38,22 @@ BEGIN
 
   v_customer_phone := public.normalize_br_phone(p_customer_phone);
 
-  IF v_customer_phone IS NOT NULL AND length(v_customer_phone) >= 10 THEN
+  -- O telefone identifica o cadastro, mas não autentica sozinho.
+  -- Exigimos também um token de acompanhamento emitido pela MGW e armazenado no dispositivo.
+  IF v_customer_phone IS NOT NULL
+     AND length(v_customer_phone) >= 10
+     AND nullif(btrim(coalesce(p_tracking_token, '')), '') IS NOT NULL
+     AND EXISTS (
+       SELECT 1
+       FROM public.online_orders auth_order
+       WHERE auth_order.tenant_id = v_tenant_id
+         AND auth_order.tracking_token_hash = encode(
+           digest(btrim(p_tracking_token), 'sha256'),
+           'hex'
+         )
+         AND public.normalize_br_phone(auth_order.customer_phone) = v_customer_phone
+     )
+  THEN
     WITH customer_orders AS (
       SELECT o.id, o.completed_at
       FROM public.online_orders o
