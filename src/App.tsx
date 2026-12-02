@@ -935,7 +935,7 @@ export default function App() {
       document.title = 'Criar conta e testar grátis — MGW Gestão';
     } else if (publicRoute.kind === 'landing') {
       document.title =
-        'MGW Gestão — Sistema para Lanchonetes e Cardápio Digital';
+        'MGW Gestão — Plataforma para Lanchonetes, Hamburguerias, Adegas e Cardápio Digital';
     }
   }, [publicRoute.kind, dataContext, unviewedOrdersCount]);
 
