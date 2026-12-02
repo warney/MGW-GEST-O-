@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ClipboardList,
   Globe,
+  Headset,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -602,6 +603,22 @@ export function AppShell({
         </div>
 
         {renderNavList(sidebarCollapsed)}
+        <a
+          href="https://wa.me/559292845161"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="Falar com o suporte MGW pelo WhatsApp"
+          title={sidebarCollapsed ? 'Central de Suporte' : undefined}
+          className={`mx-3 mb-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] hover:bg-[#FFF4CC] text-[#8A6200] transition-colors flex items-center ${sidebarCollapsed ? 'justify-center p-3' : 'gap-3 px-3.5 py-3'}`}
+        >
+          <Headset className="w-[18px] h-[18px] shrink-0" />
+          {!sidebarCollapsed && (
+            <span className="min-w-0">
+              <span className="block text-[12px] font-bold">Central de Suporte</span>
+              <span className="block text-[10px] text-[#9A7415] mt-0.5">Tire dúvidas pelo WhatsApp</span>
+            </span>
+          )}
+        </a>
         {renderEstablishmentFooter(sidebarCollapsed, 'desktop-tenant-select')}
       </aside>
 
@@ -631,6 +648,18 @@ export function AppShell({
             </div>
 
             {renderNavList(false)}
+            <a
+              href="https://wa.me/559292845161"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mx-3 mb-2 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] hover:bg-[#FFF4CC] text-[#8A6200] transition-colors flex items-center gap-3 px-3.5 py-3"
+            >
+              <Headset className="w-[18px] h-[18px] shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-[12px] font-bold">Central de Suporte</span>
+                <span className="block text-[10px] text-[#9A7415] mt-0.5">Tire dúvidas pelo WhatsApp</span>
+              </span>
+            </a>
             {renderEstablishmentFooter(false, 'mobile-drawer-tenant-select')}
           </aside>
         </div>
