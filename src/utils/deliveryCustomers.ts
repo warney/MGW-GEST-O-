@@ -10,7 +10,7 @@ import type {
 import { roundCurrency } from './finance';
 
 export const DEFAULT_CUSTOMER_CLASSIFICATION_CONFIG: DeliveryCustomerClassificationConfig = {
-  recurringMinOrders: 3,
+  recurringMinOrders: 2,
   vipMinOrders: 6,
   vipMinSpent: 300,
   inactiveDays: 45,
