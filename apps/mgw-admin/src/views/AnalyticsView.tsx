@@ -107,7 +107,7 @@ export function AnalyticsView({ refreshTrigger }: { refreshTrigger: number }) {
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">Não foi possível carregar os dados: {error}. Verifique se a migration do MGW Analytics já foi aplicada no Supabase.</div>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Metric title="Visualizações de página" value={number(metrics.views)} icon={<Activity className="h-5 w-5" />} />
-        <Metric title="Visitantes por sessão" value={number(metrics.visitors)} icon={<Globe2 className="h-5 w-5" />} />
+        <Metric title="Sessões estimadas" value={number(metrics.visitors)} icon={<Globe2 className="h-5 w-5" />} />
         <Metric title="Páginas acessadas" value={number(metrics.pages.length ? new Set(rows.map(r => r.path)).size : 0)} icon={<ExternalLink className="h-5 w-5" />} />
       </div>
 
