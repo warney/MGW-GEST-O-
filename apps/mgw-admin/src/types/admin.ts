@@ -11,7 +11,8 @@ export type AdminModuleId =
   | 'settings'
   | 'admins'
   | 'audit'
-  | 'partners';
+  | 'partners'
+  | 'analytics';
 
 export interface PlatformAdminProfile {
   id: string;

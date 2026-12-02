@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Activity,
+  BarChart3,
   Building2,
   ChevronLeft,
   ChevronRight,
@@ -54,6 +55,7 @@ const MODULE_ICONS: Record<AdminModuleId, typeof LayoutDashboard> = {
   admins: Shield,
   audit: FileSpreadsheet,
   partners: Handshake,
+  analytics: BarChart3,
 };
 
 export function AdminLayout({
