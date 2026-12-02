@@ -370,6 +370,16 @@ export function PublicMenuView({
     void loadMenu();
   }, [slug, initialPayload]);
 
+  const store = payload?.store ?? null;
+  const products = payload?.products ?? [];
+  const combos = payload?.combos ?? [];
+  const storeSegmentConfig = useMemo(
+    () => resolvePublicStoreSegmentConfig(store),
+    [store],
+  );
+  const storeSegment = storeSegmentConfig.id;
+  const isAdega = storeSegment === 'adega';
+
   useEffect(() => {
     if (!store) {
       setMerchandising({ customerItems: [], bestSellers: [] });
@@ -391,16 +401,6 @@ export function PublicMenuView({
       .catch(() => { if (!cancelled) setMerchandising((current) => ({ ...current, customerItems: [] })); });
     return () => { cancelled = true; };
   }, [store?.slug, historyToken, customerPhone]);
-
-  const store = payload?.store ?? null;
-  const products = payload?.products ?? [];
-  const combos = payload?.combos ?? [];
-  const storeSegmentConfig = useMemo(
-    () => resolvePublicStoreSegmentConfig(store),
-    [store],
-  );
-  const storeSegment = storeSegmentConfig.id;
-  const isAdega = storeSegment === 'adega';
 
   useEffect(() => {
     if (!store || !isAdega || typeof window === 'undefined') {
