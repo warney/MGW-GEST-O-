@@ -293,7 +293,9 @@ export function describeClassificationRules(
 }
 
 export function isCountableCustomerOrder(order: Pick<OnlineOrderRecord, 'status'>): boolean {
-  return order.status !== 'cancelled' && order.status !== 'rejected';
+  // Só pedidos concluídos representam compras realizadas. Pedidos em andamento
+  // não devem antecipar recorrência, ticket médio ou gasto total.
+  return order.status === 'completed';
 }
 
 export function enrichDeliveryCustomersWithMetrics(
