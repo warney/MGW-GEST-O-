@@ -33,6 +33,7 @@ import {
   type ProductInput,
   type ProductRecord,
   type PublicDigitalMenuPayload,
+  type PublicMenuMerchandisingPayload,
   type PublicOrderTrackingRecord,
   resolveWorkspaceForEmail,
   type SaleInput,
@@ -2138,6 +2139,30 @@ export async function fetchPublicDigitalMenu(
   });
   if (error) throw new Error(error.message);
   return mapPublicDigitalMenuRpcResponse(data);
+}
+
+export async function fetchPublicMenuMerchandising(
+  slug: string,
+  trackingToken?: string | null,
+  customerPhone?: string | null,
+): Promise<PublicMenuMerchandisingPayload> {
+  if (isDemoSandboxActive()) return { customerItems: [], bestSellers: [] };
+  const supabase = getSupabaseClient();
+  const { data, error } = await supabase.rpc('get_public_menu_merchandising', {
+    p_slug: slug,
+    p_tracking_token: trackingToken || null,
+    p_customer_phone: customerPhone || null,
+  });
+  if (error) throw new Error(error.message);
+  const result = data && typeof data === 'object' ? data as Record<string, unknown> : {};
+  return {
+    customerItems: Array.isArray(result.customerItems)
+      ? result.customerItems as PublicMenuMerchandisingPayload['customerItems']
+      : [],
+    bestSellers: Array.isArray(result.bestSellers)
+      ? result.bestSellers as PublicMenuMerchandisingPayload['bestSellers']
+      : [],
+  };
 }
 
 export async function createPublicOnlineOrder(
