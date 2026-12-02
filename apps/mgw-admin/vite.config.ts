@@ -9,15 +9,7 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: [
-        'brand/mgw-logo.png',
-        'icon.svg',
-        'icon-maskable.svg',
-        'apple-touch-icon.png',
-        'pwa-192x192.png',
-        'pwa-512x512.png',
-        'pwa-maskable-512x512.png',
-      ],
+      includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png'],
       manifest: {
         id: '/',
         name: 'MGW Admin — Console da Plataforma',
@@ -25,7 +17,7 @@ export default defineConfig({
         description:
           'Console administrativo para gestão de estabelecimentos, assinaturas, financeiro, suporte e auditoria da plataforma MGW Gestão.',
         theme_color: '#202733',
-        background_color: '#f6f7f9',
+        background_color: '#000000',
         display: 'standalone',
         start_url: '/',
         scope: '/',
@@ -36,18 +28,6 @@ export default defineConfig({
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
-          },
-          {
-            src: '/pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: '/pwa-maskable-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
           },
         ],
       },
