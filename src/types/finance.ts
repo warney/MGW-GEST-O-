@@ -287,6 +287,26 @@ export interface PublicCatalogCombo {
   components?: PublicCatalogComboComponent[];
 }
 
+export interface PublicMenuMerchandisingItem {
+  kind: 'product' | 'combo';
+  refId: string;
+  quantity: number;
+  lastPurchasedAt?: string;
+  selectedAddons?: Array<{
+    groupId: string;
+    groupName: string;
+    options: Array<{ id: string; name: string; price: number }>;
+  }>;
+  conversionSource?: 'base' | 'product_package' | 'custom';
+  packagingConversionId?: string | null;
+  unitsSold?: number;
+}
+
+export interface PublicMenuMerchandisingPayload {
+  customerItems: PublicMenuMerchandisingItem[];
+  bestSellers: PublicMenuMerchandisingItem[];
+}
+
 export interface PublicDigitalMenuPayload {
   found: boolean;
   store: (DigitalMenuSettingsInput & { timezone?: string; businessSegment?: BusinessSegment }) | null;
