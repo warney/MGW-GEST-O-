@@ -52,10 +52,13 @@ BEGIN
     LIMIT 1;
 
     IF v_customer_id IS NOT NULL THEN
-      SELECT coalesce(jsonb_agg(x.item_json ORDER BY x.last_purchased_at DESC), '[]'::jsonb)
-      INTO v_customer_items
-      FROM (
-        SELECT DISTINCT ON (i.item_kind, i.ref_id, coalesce(i.conversion_source, 'base'), coalesce(i.packaging_conversion_id::text, ''))
+      WITH latest_items AS (
+        SELECT DISTINCT ON (
+          i.item_kind,
+          i.ref_id,
+          coalesce(i.conversion_source, 'base'),
+          coalesce(i.packaging_conversion_id::text, '')
+        )
           jsonb_build_object(
             'kind', i.item_kind,
             'refId', i.ref_id,
@@ -84,13 +87,25 @@ BEGIN
               WHERE c.id = i.ref_id AND c.tenant_id = v_tenant_id AND c.active = true
             ))
           )
-        ORDER BY i.item_kind, i.ref_id,
+        ORDER BY
+          i.item_kind,
+          i.ref_id,
           coalesce(i.conversion_source, 'base'),
           coalesce(i.packaging_conversion_id::text, ''),
-          o.completed_at DESC, i.created_at DESC
-      ) x
-      ORDER BY x.last_purchased_at DESC
-      LIMIT 5;
+          o.completed_at DESC,
+          i.created_at DESC
+      ),
+      top_items AS (
+        SELECT * FROM latest_items
+        ORDER BY last_purchased_at DESC
+        LIMIT 5
+      )
+      SELECT coalesce(
+        jsonb_agg(item_json ORDER BY last_purchased_at DESC),
+        '[]'::jsonb
+      )
+      INTO v_customer_items
+      FROM top_items;
     END IF;
   END IF;
 
