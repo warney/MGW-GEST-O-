@@ -4,13 +4,15 @@ export type AdminModuleGroup =
   | 'Operação'
   | 'Receita & Rede'
   | 'Atendimento & Saúde'
-  | 'Governança';
+  | 'Governança'
+  | 'Inteligência';
 
 export const ADMIN_MODULE_GROUPS: AdminModuleGroup[] = [
   'Operação',
   'Receita & Rede',
   'Atendimento & Saúde',
   'Governança',
+  'Inteligência',
 ];
 
 export interface ModuleAccessRule {
@@ -90,6 +92,13 @@ export const MODULE_RULES: ModuleAccessRule[] = [
     group: 'Governança',
     label: 'Equipe Admin',
     description: 'Gestão de acessos e papéis do MGW Admin',
+    allowedRoles: ['super_admin'],
+  },
+  {
+    id: 'analytics',
+    group: 'Inteligência',
+    label: 'MGW Analytics',
+    description: 'Visitas do site institucional e dos cardápios digitais',
     allowedRoles: ['super_admin'],
   },
   {

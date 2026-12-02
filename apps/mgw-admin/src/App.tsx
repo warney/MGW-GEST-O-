@@ -23,6 +23,7 @@ import { PartnersView } from './views/PartnersView';
 import { PlansSubscriptionsView } from './views/PlansSubscriptionsView';
 import { SettingsView } from './views/SettingsView';
 import { SupportView } from './views/SupportView';
+import { AnalyticsView } from './views/AnalyticsView';
 
 export function App() {
   const [booting, setBooting] = useState(true);
@@ -296,6 +297,10 @@ export function App() {
             refreshTrigger={refreshTrigger}
             onInspectEstablishment={handleInspectEstablishment}
           />
+        )}
+
+        {activeModule === 'analytics' && canAccessModule(profile.role, 'analytics') && (
+          <AnalyticsView refreshTrigger={refreshTrigger} />
         )}
 
         {activeModule === 'partners' && canAccessModule(profile.role, 'partners') && (

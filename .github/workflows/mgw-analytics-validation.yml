@@ -1,0 +1,43 @@
+name: MGW Analytics Validation
+
+on:
+  push:
+    branches:
+      - feature/mgw-analytics
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install root dependencies
+        run: npm install --no-audit --no-fund
+      - name: TypeScript check
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Public app production build
+        run: npm run build
+      - name: Install MGW Admin dependencies
+        run: npm install --prefix apps/mgw-admin --no-package-lock --no-audit --no-fund
+      - name: MGW Admin TypeScript check
+        working-directory: apps/mgw-admin
+        run: npm run lint
+      - name: MGW Admin tests
+        working-directory: apps/mgw-admin
+        run: npm test
+      - name: MGW Admin production build
+        working-directory: apps/mgw-admin
+        run: npm run build
