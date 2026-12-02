@@ -371,7 +371,9 @@ export function enrichDeliveryCustomersWithMetrics(
     ).sort((a, b) => b.createdAtMs - a.createdAtMs);
 
     const validOrders = customerOrders.filter(isCountableCustomerOrder);
-    const cancelledOrdersCount = customerOrders.length - validOrders.length;
+    const cancelledOrdersCount = customerOrders.filter(
+      (order) => order.status === 'cancelled' || order.status === 'rejected',
+    ).length;
 
     let totalSpent = 0;
     let firstOrderAtMs: number | null = null;
