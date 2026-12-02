@@ -341,7 +341,7 @@ BEGIN
         left(btrim(coalesce(v_order.delivery_address, '')), 200),
         '',
         left(btrim(coalesce(v_order.delivery_neighborhood, '')), 120),
-        left(btrim(coalesce(v_order.delivery_reference, '')), 160),
+        '',
         'completed',
         'online_order:' || p_order_id::text,
         true,
