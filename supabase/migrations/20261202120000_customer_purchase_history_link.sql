@@ -365,8 +365,7 @@ BEGIN
 
   RETURN true;
 END;
-$function$
-
+$function$;
 
 -- Clientes com os critérios padrão antigos passam a ser recorrentes a partir da 2ª compra.
 -- Configurações personalizadas não são alteradas.
