@@ -366,6 +366,16 @@ test('3. Auto-identification by phone, purchase history exclusion of cancelled/r
     totalAmount: 199,
     createdAtMs: nowMs - 3000,
   });
+  const pendingOrd = makeOrder({
+    id: 'o7',
+    orderNumber: 7,
+    customerId: 'c1',
+    customerName: 'João Santos',
+    customerPhone: '92991000001',
+    status: 'preparing',
+    totalAmount: 500,
+    createdAtMs: nowMs - 1000,
+  });
   const oldAnaOrder = makeOrder({
     id: 'o6',
     orderNumber: 6,
@@ -379,15 +389,15 @@ test('3. Auto-identification by phone, purchase history exclusion of cancelled/r
   const enriched = enrichDeliveryCustomersWithMetrics(
     [cust1, cust2],
     addresses,
-    [validOrd1, validOrd2, validOrd2, validOrd3, cancelledOrd, rejectedOrd, oldAnaOrder],
+    [validOrd1, validOrd2, validOrd2, validOrd3, cancelledOrd, rejectedOrd, pendingOrd, oldAnaOrder],
     DEFAULT_CUSTOMER_CLASSIFICATION_CONFIG,
     nowMs,
   );
 
   const joao = enriched.find((x) => x.customer.id === 'c1')!;
   assert.equal(joao.validOrdersCount, 3);
-  assert.equal(joao.cancelledOrdersCount, 2);
-  assert.equal(joao.orders.length, 5); // histórico completo deduplicado
+  assert.equal(joao.cancelledOrdersCount, 3);
+  assert.equal(joao.orders.length, 6); // histórico completo deduplicado, incluindo cancelados e em andamento
   assert.equal(joao.totalSpent, 150);
   assert.equal(joao.averageTicket, 50);
   assert.equal(joao.firstOrderAtMs, nowMs - 10 * DAY_MS);
