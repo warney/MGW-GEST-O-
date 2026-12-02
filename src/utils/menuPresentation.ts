@@ -15,6 +15,17 @@ import {
 
 export const CUSTOMER_PROFILE_STORAGE_KEY = 'mgw_menu_customer_profile_v1';
 
+export function buildCustomerHistoryTokenStorageKey(slug: string): string {
+  const clean = slug.trim().toLowerCase() || 'default';
+  return `mgw_menu_customer_history_token_v1_${clean}`;
+}
+
+export function parseStoredCustomerHistoryToken(raw: string | null): string | null {
+  if (!raw || raw.length > 256) return null;
+  const token = raw.trim();
+  return /^[a-f0-9]{48}$/i.test(token) ? token : null;
+}
+
 export interface StoredCustomerProfile {
   customerName: string;
   customerPhone: string;
