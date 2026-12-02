@@ -6,6 +6,8 @@ import { PublicMenuView } from '../components/PublicMenuView';
 import type { PublicDigitalMenuPayload } from '../types/finance';
 import {
   buildCartStorageKey,
+  buildCustomerHistoryTokenStorageKey,
+  parseStoredCustomerHistoryToken,
   buildPublicProductSaleOptions,
   computeCashChangeAmount,
   computeMenuCategoryCounts,
@@ -582,3 +584,13 @@ test('splitComboTitleHighlight, category display helpers, and grounded promo bad
 });
 
 
+
+test('Cardápio: token de histórico é isolado por loja e validado antes do uso', () => {
+  assert.equal(buildCustomerHistoryTokenStorageKey('loja-a'), 'mgw_menu_customer_history_token_v1_loja-a');
+  assert.notEqual(buildCustomerHistoryTokenStorageKey('loja-a'), buildCustomerHistoryTokenStorageKey('loja-b'));
+  const validToken = 'a'.repeat(48);
+  assert.equal(parseStoredCustomerHistoryToken(validToken), validToken);
+  assert.equal(parseStoredCustomerHistoryToken('token-invalido'), null);
+  assert.equal(parseStoredCustomerHistoryToken('a'.repeat(257)), null);
+  assert.equal(parseStoredCustomerHistoryToken(null), null);
+});
