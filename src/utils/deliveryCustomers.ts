@@ -10,7 +10,7 @@ import type {
 import { roundCurrency } from './finance';
 
 export const DEFAULT_CUSTOMER_CLASSIFICATION_CONFIG: DeliveryCustomerClassificationConfig = {
-  recurringMinOrders: 3,
+  recurringMinOrders: 2,
   vipMinOrders: 6,
   vipMinSpent: 300,
   inactiveDays: 45,
@@ -293,7 +293,9 @@ export function describeClassificationRules(
 }
 
 export function isCountableCustomerOrder(order: Pick<OnlineOrderRecord, 'status'>): boolean {
-  return order.status !== 'cancelled' && order.status !== 'rejected';
+  // Só pedidos concluídos representam compras realizadas. Pedidos em andamento
+  // não devem antecipar recorrência, ticket médio ou gasto total.
+  return order.status === 'completed';
 }
 
 export function enrichDeliveryCustomersWithMetrics(
@@ -369,7 +371,9 @@ export function enrichDeliveryCustomersWithMetrics(
     ).sort((a, b) => b.createdAtMs - a.createdAtMs);
 
     const validOrders = customerOrders.filter(isCountableCustomerOrder);
-    const cancelledOrdersCount = customerOrders.length - validOrders.length;
+    const cancelledOrdersCount = customerOrders.filter(
+      (order) => order.status === 'cancelled' || order.status === 'rejected',
+    ).length;
 
     let totalSpent = 0;
     let firstOrderAtMs: number | null = null;

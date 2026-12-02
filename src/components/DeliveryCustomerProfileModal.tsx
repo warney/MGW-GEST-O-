@@ -343,6 +343,13 @@ export function DeliveryCustomerProfileModal({
                   Cliente desde {formatDateOnlyBR(customer.createdAtMs)}
                 </span>
               </div>
+              <p className="text-[11px] font-semibold text-[#4B5563] mt-1">
+                {validOrdersCount === 0
+                  ? 'Ainda não realizou compras'
+                  : validOrdersCount === 1
+                    ? 'Primeira compra registrada'
+                    : `${validOrdersCount} compras registradas · cliente recorrente`}
+              </p>
             </div>
           </div>
 
