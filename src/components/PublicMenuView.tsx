@@ -376,7 +376,17 @@ export function PublicMenuView({
       return;
     }
     let cancelled = false;
-    void fetchPublicMenuMerchandising(store.slug, historyToken, customerPhone)
+    let token = historyToken;
+    try {
+      const savedToken = parseStoredCustomerHistoryToken(
+        window.localStorage.getItem(buildCustomerHistoryTokenStorageKey(store.slug)),
+      );
+      if (savedToken && savedToken !== token) {
+        token = savedToken;
+        setHistoryToken(savedToken);
+      }
+    } catch { /* Storage indisponível: usa token desta sessão. */ }
+    void fetchPublicMenuMerchandising(store.slug, token, customerPhone)
       .then((result) => { if (!cancelled) setMerchandising(result); })
       .catch(() => { if (!cancelled) setMerchandising((current) => ({ ...current, customerItems: [] })); });
     return () => { cancelled = true; };
@@ -930,11 +940,10 @@ export function PublicMenuView({
     setModalQty(1);
     setModalSaleOptionKey(initialOptionKey);
     setModalNote(existing?.note ?? '');
-    setModalAddonSelections(Object.fromEntries(
-      (existing?.selectedAddons || []).map((selection) => [selection.groupId, selection.optionIds]),
-    ).constructor === Object
-      ? Object.fromEntries((existing?.selectedAddons || []).map((selection) => [selection.groupId, selection.optionIds]))
-      : Object.fromEntries(validPreviousSelections));
+    const addonSelections = existing?.selectedAddons
+      ? Object.fromEntries(existing.selectedAddons.map((selection) => [selection.groupId, selection.optionIds]))
+      : Object.fromEntries(validPreviousSelections);
+    setModalAddonSelections(addonSelections);
     setInspectItem(item);
   }
 
