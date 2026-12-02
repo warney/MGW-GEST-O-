@@ -382,8 +382,8 @@ export function PublicMenuView({
         window.localStorage.getItem(buildCustomerHistoryTokenStorageKey(store.slug)),
       );
       if (savedToken !== token) {
-        token = savedToken;
         setHistoryToken(savedToken);
+        return;
       }
     } catch { /* Storage indisponível: usa token desta sessão. */ }
     void fetchPublicMenuMerchandising(store.slug, token, customerPhone)
