@@ -381,7 +381,7 @@ export function PublicMenuView({
       const savedToken = parseStoredCustomerHistoryToken(
         window.localStorage.getItem(buildCustomerHistoryTokenStorageKey(store.slug)),
       );
-      if (savedToken && savedToken !== token) {
+      if (savedToken !== token) {
         token = savedToken;
         setHistoryToken(savedToken);
       }
@@ -914,20 +914,30 @@ export function PublicMenuView({
 
   function openItemInspector(
     item: InspectItemState,
-    previousAddons?: Array<{ groupId: string; options: Array<{ id: string }> }>,
+    previousPurchase?: {
+      selectedAddons?: Array<{ groupId: string; options: Array<{ id: string }> }>;
+      conversionSource?: 'base' | 'product_package' | 'custom';
+      packagingConversionId?: string | null;
+    },
   ) {
     if (!item) return;
     const id = item.kind === 'combo' ? item.combo.id : item.product.id;
     let initialOptionKey = 'base';
     if (item.kind === 'product') {
-      initialOptionKey = getSelectedProductOption(item.product).key;
+      const options = buildPublicProductSaleOptions(item.product);
+      const previousOption = options.find((option) =>
+        option.conversionSource === (previousPurchase?.conversionSource ?? 'base') &&
+        (option.packagingConversionId ?? null) === (previousPurchase?.packagingConversionId ?? null),
+      );
+      initialOptionKey = previousOption?.key ?? getSelectedProductOption(item.product).key;
+      setSelectedSaleOptionByProductId((current) => ({ ...current, [item.product.id]: initialOptionKey }));
     }
     const existing =
       item.kind === 'product'
         ? cart.find((c) => c.kind === 'product' && c.id === id)
         : cart.find((c) => c.kind === 'combo' && c.id === id);
     const validPreviousSelections = item.kind === 'product'
-      ? (previousAddons ?? []).flatMap((selection) => {
+      ? (previousPurchase?.selectedAddons ?? []).flatMap((selection) => {
           const group = item.product.addonGroups?.find((candidate) => candidate.id === selection.groupId && candidate.active);
           if (!group) return [];
           const validIds = selection.options
@@ -2593,7 +2603,7 @@ export function PublicMenuView({
                     if (!item) return null;
                     return (
                       <button key={entry.kind + ':' + entry.refId} type="button"
-                        onClick={() => product ? openItemInspector({ kind: 'product', product }, entry.selectedAddons) : combo && openItemInspector({ kind: 'combo', combo })}
+                        onClick={() => product ? openItemInspector({ kind: 'product', product }, entry) : combo && openItemInspector({ kind: 'combo', combo })}
                         className="w-[142px] min-w-[142px] snap-start overflow-hidden rounded-xl border border-[#292E3A] bg-[#14171F] text-left transition-colors hover:border-[#F5B900]/60"
                         aria-label={`Pedir novamente ${item.name}`}>
                         <div className="flex h-[76px] items-center justify-center bg-[#0E1117]">
