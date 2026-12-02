@@ -2,9 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { DigitalMenuSettingsPanel } from '../components/DigitalMenuSettingsPanel';
 import { PublicMenuView } from '../components/PublicMenuView';
+import {
+  buildDigitalMenuSettingsPayloadForSupabase,
+  mapDigitalMenuSettingsRow,
+  mapPublicDigitalMenuRpcResponse,
+} from '../services/supabaseMappers';
 import type { PublicDigitalMenuPayload } from '../types/finance';
 import {
+  DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER,
   buildCartStorageKey,
   buildCustomerHistoryTokenStorageKey,
   parseStoredCustomerHistoryToken,
@@ -17,6 +24,8 @@ import {
   getStoreMonogram,
   groupProductsByCategory,
   isBeverageCategory,
+  moveDigitalMenuHomeSection,
+  normalizeDigitalMenuHomeSectionsOrder,
   parseStoredCart,
   parseStoredCustomerProfile,
   resolveComboPromoBadges,
@@ -308,7 +317,8 @@ test('PublicMenuView preserves each establishment visual identity, dynamic catal
   assert.ok(htmlA.includes('Combos Especiais'));
   assert.ok(htmlA.includes('Combo Villa Duplo'));
   assert.ok(htmlA.includes('Bebidas Geladas'));
-  assert.ok(htmlA.includes('w-[44%] sm:w-[45%]'));
+  assert.ok(htmlA.includes('grid-cols-2'));
+  assert.ok(htmlA.includes('aspect-[4/3]'));
   assert.ok(htmlA.includes('Porções'));
   assert.ok(htmlA.includes('Batata Rústica'));
   assert.ok(htmlA.includes('Toque para escolher adicionais'));
@@ -593,4 +603,233 @@ test('Cardápio: token de histórico é isolado por loja e validado antes do uso
   assert.equal(parseStoredCustomerHistoryToken('token-invalido'), null);
   assert.equal(parseStoredCustomerHistoryToken('a'.repeat(257)), null);
   assert.equal(parseStoredCustomerHistoryToken(null), null);
+});
+
+test('Cardápio: normalização e movimentação manual da ordem das seções da home', () => {
+  assert.deepEqual([...DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER], [
+    'best_sellers',
+    'combos',
+    'products',
+    'reorder',
+  ]);
+
+  assert.deepEqual(normalizeDigitalMenuHomeSectionsOrder(undefined), [
+    'best_sellers',
+    'combos',
+    'products',
+    'reorder',
+  ]);
+  assert.deepEqual(
+    normalizeDigitalMenuHomeSectionsOrder('["products","best_sellers","invalid","products"]'),
+    ['products', 'best_sellers', 'combos', 'reorder'],
+  );
+
+  const step1 = moveDigitalMenuHomeSection(DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER, 'best_sellers', 'down');
+  assert.deepEqual(step1, ['combos', 'best_sellers', 'products', 'reorder']);
+
+  const step2 = moveDigitalMenuHomeSection(step1, 'best_sellers', 'up');
+  assert.deepEqual(step2, ['best_sellers', 'combos', 'products', 'reorder']);
+
+  // Clamping at boundaries
+  assert.deepEqual(
+    moveDigitalMenuHomeSection(DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER, 'best_sellers', 'up'),
+    ['best_sellers', 'combos', 'products', 'reorder'],
+  );
+  assert.deepEqual(
+    moveDigitalMenuHomeSection(DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER, 'reorder', 'down'),
+    ['best_sellers', 'combos', 'products', 'reorder'],
+  );
+});
+
+test('Cardápio: Destaques aparece logo abaixo do banner por padrão e respeita ordem personalizada do MGW Gestão', () => {
+  const basePayload: PublicDigitalMenuPayload = {
+    found: true,
+    store: {
+      slug: 'mgw-teste',
+      isActive: true,
+      isOpen: true,
+      storeName: 'MGW Teste',
+      description: 'Lanches',
+      phoneWhatsapp: '92999990000',
+      address: 'Rua 1, 10',
+      openingHours: '18h às 23h',
+      pixKey: '',
+      deliveryFee: 5,
+      minimumOrderAmount: 0,
+      acceptsDelivery: true,
+      acceptsPickup: true,
+    },
+    combos: [
+      {
+        id: 'c1',
+        name: 'COMBO 1',
+        description: 'X-Salada + Refri',
+        salePrice: 20,
+        items: [{ productId: 'p1', productName: 'X-Salada', quantity: 1, countsAsXSalada: true }],
+      },
+    ],
+    products: [
+      {
+        id: 'p1',
+        name: 'X-Salada',
+        category: 'Lanche',
+        unitPrice: 15,
+        countsAsXSalada: true,
+      },
+    ],
+  };
+
+  const merchandising = {
+    bestSellers: [{ kind: 'combo' as const, refId: 'c1', quantity: 12 }],
+    customerItems: [{ kind: 'product' as const, refId: 'p1', quantity: 2 }],
+  };
+
+  // Default order: Destaques -> Tabs/Combos -> Produtos -> Peça de novo
+  const defaultHtml = renderToStaticMarkup(
+    createElement(PublicMenuView, {
+      slug: 'mgw-teste',
+      onOrderCreated: () => {},
+      initialPayload: basePayload,
+      initialMerchandising: merchandising,
+    }),
+  );
+
+  const idxBestDefault = defaultHtml.indexOf('data-testid="menu-bestsellers-section"');
+  const idxTabsDefault = defaultHtml.indexOf('data-testid="menu-category-tabs"');
+  const idxCombosDefault = defaultHtml.indexOf('data-testid="menu-combos-section"');
+  const idxProductsDefault = defaultHtml.indexOf('data-testid="menu-products-section"');
+  const idxReorderDefault = defaultHtml.indexOf('data-testid="menu-reorder-section"');
+
+  assert.ok(idxBestDefault > -1);
+  assert.ok(idxTabsDefault > idxBestDefault);
+  assert.ok(idxCombosDefault > idxTabsDefault);
+  assert.ok(idxProductsDefault > idxCombosDefault);
+  assert.ok(idxReorderDefault > idxProductsDefault);
+
+  // Custom order configured in MGW Gestão: combos -> products -> reorder -> best_sellers
+  const customHtml = renderToStaticMarkup(
+    createElement(PublicMenuView, {
+      slug: 'mgw-teste',
+      onOrderCreated: () => {},
+      initialPayload: {
+        ...basePayload,
+        store: {
+          ...basePayload.store!,
+          homeSectionsOrder: ['combos', 'products', 'reorder', 'best_sellers'],
+        },
+      },
+      initialMerchandising: merchandising,
+    }),
+  );
+
+  const idxTabsCustom = customHtml.indexOf('data-testid="menu-category-tabs"');
+  const idxCombosCustom = customHtml.indexOf('data-testid="menu-combos-section"');
+  const idxProductsCustom = customHtml.indexOf('data-testid="menu-products-section"');
+  const idxReorderCustom = customHtml.indexOf('data-testid="menu-reorder-section"');
+  const idxBestCustom = customHtml.indexOf('data-testid="menu-bestsellers-section"');
+
+  assert.ok(idxTabsCustom > -1);
+  assert.ok(idxCombosCustom > idxTabsCustom);
+  assert.ok(idxProductsCustom > idxCombosCustom);
+  assert.ok(idxReorderCustom > idxProductsCustom);
+  assert.ok(idxBestCustom > idxReorderCustom);
+
+  // Settings organizer panel in MGW Gestão renders controls for manual ordering
+  const settingsHtml = renderToStaticMarkup(
+    createElement(DigitalMenuSettingsPanel, {
+      workspaceId: 'tenant-1',
+      activeProductsCount: 1,
+      activeCombosCount: 1,
+      onSave: async () => {},
+      settings: {
+        tenantId: 'tenant-1',
+        slug: 'mgw-teste',
+        isActive: true,
+        isOpen: true,
+        storeName: 'MGW Teste',
+        description: '',
+        phoneWhatsapp: '',
+        address: '',
+        openingHours: '',
+        pixKey: '',
+        deliveryFee: 5,
+        minimumOrderAmount: 0,
+        acceptsDelivery: true,
+        acceptsPickup: true,
+      },
+    }),
+  );
+  assert.ok(settingsHtml.includes('data-testid="digital-menu-sections-order-editor"'));
+  assert.ok(settingsHtml.includes('Organização das seções do Cardápio Digital'));
+  assert.ok(settingsHtml.includes('Logo abaixo do banner promocional'));
+  assert.ok(settingsHtml.includes('data-testid="move-section-down-best_sellers"'));
+});
+
+test('Supabase mappers preservam homeSectionsOrder no banco e na RPC pública', () => {
+  const payload = buildDigitalMenuSettingsPayloadForSupabase({
+    slug: 'mgw_lanches',
+    isActive: true,
+    isOpen: true,
+    storeName: 'MGW Lanches',
+    description: '',
+    phoneWhatsapp: '',
+    address: '',
+    openingHours: '',
+    pixKey: '',
+    deliveryFee: 5,
+    minimumOrderAmount: 0,
+    acceptsDelivery: true,
+    acceptsPickup: true,
+    homeSectionsOrder: ['combos', 'best_sellers', 'products', 'reorder'],
+  });
+  assert.deepEqual(payload.home_sections_order, [
+    'combos',
+    'best_sellers',
+    'products',
+    'reorder',
+  ]);
+
+  const mappedRow = mapDigitalMenuSettingsRow({
+    tenant_id: 'tenant-1',
+    slug: 'mgw_lanches',
+    is_active: true,
+    is_open: true,
+    store_name: 'MGW Lanches',
+    description: '',
+    phone_whatsapp: '',
+    address: '',
+    opening_hours: '',
+    pix_key: '',
+    delivery_fee: 5,
+    minimum_order_amount: 0,
+    accepts_delivery: true,
+    accepts_pickup: true,
+    home_sections_order: ['products', 'best_sellers'],
+    updated_at: '2026-12-02T12:00:00Z',
+  });
+  assert.deepEqual(mappedRow.homeSectionsOrder, [
+    'products',
+    'best_sellers',
+    'combos',
+    'reorder',
+  ]);
+
+  const mappedRpc = mapPublicDigitalMenuRpcResponse({
+    found: true,
+    store: {
+      slug: 'mgw_lanches',
+      isActive: true,
+      isOpen: true,
+      storeName: 'MGW Lanches',
+      homeSectionsOrder: ['reorder', 'best_sellers', 'combos', 'products'],
+    },
+    products: [],
+    combos: [],
+  });
+  assert.deepEqual(mappedRpc.store?.homeSectionsOrder, [
+    'reorder',
+    'best_sellers',
+    'combos',
+    'products',
+  ]);
 });

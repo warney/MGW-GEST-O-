@@ -2146,7 +2146,9 @@ export async function fetchPublicMenuMerchandising(
   trackingToken?: string | null,
   customerPhone?: string | null,
 ): Promise<PublicMenuMerchandisingPayload> {
-  if (isDemoSandboxActive()) return { customerItems: [], bestSellers: [] };
+  if (isDemoSandboxActive()) {
+    return demoMutations.fetchPublicMenuMerchandising(slug, trackingToken, customerPhone);
+  }
   const supabase = getSupabaseClient();
   const { data, error } = await supabase.rpc('get_public_menu_merchandising', {
     p_slug: slug,

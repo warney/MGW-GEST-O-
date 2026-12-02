@@ -13,6 +13,7 @@ import {
   CreditCard,
   FileText,
   Gift,
+  Headset,
   Home,
   Info,
   MapPin,
@@ -55,6 +56,12 @@ import {
   upsertTrackedOrder,
 } from '../utils/orderTrackingRecovery';
 import { fromPublicTrackingRecord } from '../utils/orderPrint';
+import {
+  getMenuThemeTokens,
+  type MenuThemeMode,
+  useMenuTheme,
+} from '../utils/menuTheme';
+import { MenuThemeToggle } from './MenuThemeToggle';
 import { OrderPrintModal } from './OrderPrintModal';
 
 interface PublicOrderTrackingViewProps {
@@ -62,6 +69,7 @@ interface PublicOrderTrackingViewProps {
   onBackToMenu?: (slug: string) => void;
   initialOrder?: PublicOrderTrackingRecord | null;
   initialStoreMenu?: PublicDigitalMenuPayload | null;
+  initialTheme?: MenuThemeMode;
 }
 
 const STATUS_HEADLINES: Record<OnlineOrderStatus, string> = {
@@ -125,24 +133,71 @@ function renderStepGlyph(status: OnlineOrderStatus, className: string) {
 function renderStatusHeroIcon(order: PublicOrderTrackingRecord) {
   switch (order.status) {
     case 'preparing':
-      return <ChefHat className="w-8 h-8 text-[#F5B900]" aria-hidden="true" />;
+      return <ChefHat className="w-6 h-6 text-[#F5B900]" aria-hidden="true" />;
     case 'out_for_delivery':
-      return <Bike className="w-8 h-8 text-[#F5B900]" aria-hidden="true" />;
+      return <Bike className="w-6 h-6 text-[#F5B900]" aria-hidden="true" />;
     case 'ready':
     case 'ready_for_pickup':
-      return <Gift className="w-8 h-8 text-[#F5B900]" aria-hidden="true" />;
+      return <Gift className="w-6 h-6 text-[#F5B900]" aria-hidden="true" />;
     case 'completed':
-      return <CheckCircle2 className="w-8 h-8 text-[#22C55E]" aria-hidden="true" />;
+      return <CheckCircle2 className="w-6 h-6 text-[#22C55E]" aria-hidden="true" />;
     case 'rejected':
     case 'cancelled':
-      return <XCircle className="w-8 h-8 text-[#F87171]" aria-hidden="true" />;
+      return <XCircle className="w-6 h-6 text-[#F87171]" aria-hidden="true" />;
     default:
       return order.fulfillmentType === 'delivery' ? (
-        <Bike className="w-8 h-8 text-[#F5B900]" aria-hidden="true" />
+        <Bike className="w-6 h-6 text-[#F5B900]" aria-hidden="true" />
       ) : (
-        <ShoppingBag className="w-8 h-8 text-[#F5B900]" aria-hidden="true" />
+        <ShoppingBag className="w-6 h-6 text-[#F5B900]" aria-hidden="true" />
       );
   }
+}
+
+function DeliveryScooterAccentSvg() {
+  return (
+    <svg
+      viewBox="0 0 96 72"
+      aria-hidden="true"
+      className="w-20 h-14 sm:w-24 sm:h-16 shrink-0 select-none pointer-events-none"
+      fill="none"
+    >
+      <path
+        d="M8 62 L92 48 L92 66 L8 66 Z"
+        fill="#F5B900"
+        fillOpacity="0.18"
+      />
+      <path
+        d="M12 63 L92 50"
+        stroke="#F5B900"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeOpacity="0.7"
+      />
+      <circle cx="29" cy="51" r="8.5" stroke="#F5B900" strokeWidth="3.2" fill="#14171F" />
+      <circle cx="29" cy="51" r="2.8" fill="#F5B900" />
+      <circle cx="71" cy="46" r="8.5" stroke="#F5B900" strokeWidth="3.2" fill="#14171F" />
+      <circle cx="71" cy="46" r="2.8" fill="#F5B900" />
+      <rect x="19" y="27" width="16" height="12" rx="3" fill="#F5B900" />
+      <path
+        d="M24 44 L45 44 L54 34 L63 34 L69 44"
+        stroke="#F5B900"
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="52" cy="18" r="5" fill="#F5B900" />
+      <path
+        d="M44 27 C46 24 52 24 55 27 L61 32 L54 36 L44 35 Z"
+        fill="#F5B900"
+      />
+      <path
+        d="M61 24 L66 24 L68 38"
+        stroke="#F5B900"
+        strokeWidth="3"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
 }
 
 function renderPaymentMethodIcon(method: PublicOrderTrackingRecord['paymentMethod']) {
@@ -160,7 +215,11 @@ export function PublicOrderTrackingView({
   onBackToMenu,
   initialOrder,
   initialStoreMenu,
+  initialTheme,
 }: PublicOrderTrackingViewProps) {
+  const { theme, isDark, toggleTheme } = useMenuTheme(initialTheme);
+  const tokens = useMemo(() => getMenuThemeTokens(theme), [theme]);
+
   const [order, setOrder] = useState<PublicOrderTrackingRecord | null>(
     initialOrder ?? null,
   );
@@ -332,11 +391,16 @@ export function PublicOrderTrackingView({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0A0C10] text-[#F3F4F6] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#14171F] border border-[#282D3A] rounded-2xl p-6 text-center space-y-2.5">
-          <RefreshCw className="w-6 h-6 text-[#F5B900] animate-spin mx-auto" />
-          <p className="text-sm font-bold text-white">Localizando seu pedido...</p>
-          <p className="text-xs text-[#9CA3AF]">
+      <div
+        data-menu-theme={theme}
+        className={`min-h-screen ${tokens.pageShell} flex items-center justify-center p-6`}
+      >
+        <div
+          className={`max-w-md w-full ${tokens.surfaceCard} rounded-2xl p-6 text-center space-y-2.5`}
+        >
+          <RefreshCw className={`w-6 h-6 ${tokens.accentText} animate-spin mx-auto`} />
+          <p className={`text-sm font-bold ${tokens.textPrimary}`}>Localizando seu pedido...</p>
+          <p className={`text-xs ${tokens.textMuted}`}>
             Conectando ao acompanhamento em tempo real.
           </p>
         </div>
@@ -346,12 +410,17 @@ export function PublicOrderTrackingView({
 
   if (error || !order) {
     return (
-      <div className="min-h-screen bg-[#0A0C10] text-[#F3F4F6] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#14171F] border border-[#282D3A] rounded-2xl p-6 text-center space-y-4">
+      <div
+        data-menu-theme={theme}
+        className={`min-h-screen ${tokens.pageShell} flex items-center justify-center p-6`}
+      >
+        <div
+          className={`max-w-md w-full ${tokens.surfaceCard} rounded-2xl p-6 text-center space-y-4`}
+        >
           <AlertCircle className="w-8 h-8 text-[#EF4444] mx-auto" />
           <div className="space-y-1">
-            <h1 className="text-base font-bold text-white">Pedido não encontrado</h1>
-            <p className="text-xs text-[#9CA3AF]">
+            <h1 className={`text-base font-bold ${tokens.textPrimary}`}>Pedido não encontrado</h1>
+            <p className={`text-xs ${tokens.textMuted}`}>
               {error ||
                 'O link de acompanhamento informado é inválido ou não existe.'}
             </p>
@@ -360,7 +429,7 @@ export function PublicOrderTrackingView({
             <button
               type="button"
               onClick={() => void loadInitial(true)}
-              className="min-h-[42px] px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              className={`min-h-[42px] px-4 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors ${tokens.primaryBtn}`}
             >
               <RefreshCw className="w-4 h-4" />
               Atualizar
@@ -369,7 +438,7 @@ export function PublicOrderTrackingView({
               <button
                 type="button"
                 onClick={() => onBackToMenu('')}
-                className="min-h-[42px] px-4 rounded-xl border border-[#282D3A] text-xs font-semibold text-[#F3F4F6] cursor-pointer"
+                className={`min-h-[42px] px-4 rounded-xl ${tokens.secondaryPillBtn} text-xs font-semibold cursor-pointer`}
               >
                 Ir ao cardápio
               </button>
@@ -411,9 +480,12 @@ export function PublicOrderTrackingView({
             : 'Pagar na retirada';
 
   return (
-    <div className="min-h-screen w-full overflow-x-clip bg-[#0A0C10] text-[#F3F4F6] pb-10">
-      {/* Store Branded Dark Header */}
-      <header className="relative overflow-hidden bg-[#0E1117]">
+    <div
+      data-menu-theme={theme}
+      className={`min-h-screen w-full overflow-x-clip ${tokens.pageShell} pb-10 transition-colors duration-150`}
+    >
+      {/* Store Branded Header */}
+      <header className={`relative overflow-hidden ${tokens.headerShell}`}>
         {hasUsableImage(bannerUrl) ? (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0">
             <img
@@ -421,47 +493,72 @@ export function PublicOrderTrackingView({
               alt=""
               referrerPolicy="no-referrer"
               onError={() => markImageBroken(bannerUrl)}
-              className="w-full h-full object-cover object-center opacity-50"
+              className={`w-full h-full object-cover object-center ${
+                isDark ? 'opacity-50' : 'opacity-25'
+              }`}
             />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#0A0C10]/55 via-[#0A0C10]/82 to-[#0A0C10]" />
+            <div className={`absolute inset-0 ${tokens.headerOverlay}`} />
           </div>
         ) : (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,185,0,0.14),transparent_60%),linear-gradient(180deg,rgba(20,23,31,0.92)_0%,rgba(10,12,16,1)_100%)]"
+            className={`pointer-events-none absolute inset-0 ${tokens.headerFallbackBg}`}
           />
         )}
 
-        <div className="relative max-w-2xl mx-auto px-3.5 sm:px-6 pt-4 pb-3 space-y-3.5">
-          {/* Top bar */}
+        <div className="relative max-w-2xl mx-auto px-3.5 sm:px-6 pt-3.5 pb-3 space-y-3.5">
+          {/* Top Bar */}
           <div className="flex items-center justify-between gap-2">
-            {onBackToMenu ? (
+            <div className="flex items-center gap-2.5 min-w-0">
+              {onBackToMenu && (
+                <button
+                  type="button"
+                  onClick={() => onBackToMenu(order.storeSlug)}
+                  aria-label="Voltar ao cardápio"
+                  className={`w-9 h-9 rounded-full ${tokens.secondaryPillBtn} flex items-center justify-center shrink-0 cursor-pointer transition-colors`}
+                >
+                  <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+              <span className={`font-display text-base sm:text-lg font-extrabold tracking-tight ${tokens.textPrimary} truncate`}>
+                Acompanhar Pedido
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <MenuThemeToggle theme={theme} onToggle={toggleTheme} compact />
               <button
                 type="button"
-                onClick={() => onBackToMenu(order.storeSlug)}
-                className="min-h-[38px] px-4 rounded-full border border-[#2C3344] hover:border-[#F5B900]/60 bg-[#161922]/90 text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer transition-colors"
+                onClick={() => setPrintingOpen(true)}
+                aria-label={`Imprimir pedido ${formatOrderNumber(order.orderNumber)}`}
+                className={`min-h-[36px] px-3 rounded-full ${tokens.secondaryPillBtn} text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors`}
               >
-                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Voltar ao cardápio</span>
+                <Printer className="w-3.5 h-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Imprimir</span>
               </button>
-            ) : (
-              <span />
-            )}
-
-            <button
-              type="button"
-              onClick={() => setPrintingOpen(true)}
-              aria-label={`Imprimir pedido ${formatOrderNumber(order.orderNumber)}`}
-              className="min-h-[38px] px-3.5 rounded-full border border-[#2C3344] hover:border-[#F5B900]/60 bg-[#161922]/90 text-xs font-semibold text-[#D1D5DB] hover:text-[#F5B900] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            >
-              <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Imprimir</span>
-            </button>
+              {storeWhatsappUrl && (
+                <a
+                  href={storeWhatsappUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Atendimento via WhatsApp"
+                  className={`w-9 h-9 rounded-full ${tokens.secondaryPillBtn} flex items-center justify-center shrink-0 transition-colors`}
+                >
+                  <Headset className="w-4 h-4" aria-hidden="true" />
+                </a>
+              )}
+            </div>
           </div>
 
           {/* Store Identity Row */}
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full overflow-hidden bg-gradient-to-br from-[#F5B900]/25 via-[#181C24] to-[#0A0C10] border-2 border-[#F5B900]/75 flex items-center justify-center text-[#F5B900] font-display font-extrabold text-xl shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className={`w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden border-2 border-[#F5B900] flex items-center justify-center font-display font-extrabold text-lg shrink-0 ${
+                isDark
+                  ? 'bg-gradient-to-br from-[#F5B900]/25 via-[#181C24] to-[#0A0C10] text-[#F5B900] shadow-[0_8px_22px_rgba(0,0,0,0.45)]'
+                  : 'bg-[#FFFBEB] text-[#8A5D00] shadow-[0_6px_16px_rgba(23,32,51,0.12)]'
+              }`}
+            >
               {hasUsableImage(logoUrl) ? (
                 <img
                   src={logoUrl}
@@ -477,13 +574,19 @@ export function PublicOrderTrackingView({
 
             <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                <h2 className="font-display text-lg sm:text-xl font-extrabold text-white truncate">
+                <h2 className={`font-display text-base sm:text-lg font-extrabold ${tokens.textPrimary} truncate`}>
                   {order.storeName}
                 </h2>
                 {storeIsOpen !== null && (
                   <span
                     className={`inline-flex items-center gap-1 text-xs font-semibold shrink-0 ${
-                      storeIsOpen ? 'text-[#22C55E]' : 'text-[#F87171]'
+                      storeIsOpen
+                        ? isDark
+                          ? 'text-[#22C55E]'
+                          : 'text-[#15803D]'
+                        : isDark
+                          ? 'text-[#F87171]'
+                          : 'text-[#B91C1C]'
                     }`}
                   >
                     {storeIsOpen ? (
@@ -499,41 +602,40 @@ export function PublicOrderTrackingView({
               </div>
 
               {storeDescription && (
-                <p className="text-xs text-[#D1D5DB] line-clamp-1 leading-snug">
+                <p className={`text-xs ${tokens.textSecondary} line-clamp-1 leading-snug`}>
                   {storeDescription}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Order Number & Refresh Strip */}
-          <div className="rounded-2xl bg-[#14171F]/95 border border-[#282D3A] px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-[0_8px_24px_rgba(0,0,0,0.3)]">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#0D1017] border border-[#242936] flex items-center justify-center shrink-0">
-                <ShoppingBag className="w-5 h-5 text-[#F5B900]" aria-hidden="true" />
+          {/* Order Number & Refresh Hero Header */}
+          <div className={`rounded-2xl ${tokens.surfaceCard} px-4 py-3 flex items-center justify-between gap-3`}>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className={`font-display text-lg sm:text-xl font-extrabold ${tokens.textPrimary} tracking-tight tabular-nums`}>
+                  Pedido {formatOrderNumber(order.orderNumber)}
+                </h1>
+                <span
+                  data-testid="tracking-current-status"
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                    isNegativeTerminal
+                      ? `${tokens.dangerBanner} ${tokens.dangerText}`
+                      : order.status === 'completed'
+                        ? `${tokens.successBanner} ${tokens.successText}`
+                        : tokens.accentPillBg
+                  }`}
+                >
+                  {ORDER_STATUS_LABELS[order.status]}
+                </span>
               </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-sm sm:text-base font-extrabold text-white font-mono tabular-nums">
-                    Pedido {formatOrderNumber(order.orderNumber)}
-                  </h1>
-                  <span
-                    data-testid="tracking-current-status"
-                    className={`text-[11px] font-bold px-2 py-0.5 rounded-full border ${
-                      isNegativeTerminal
-                        ? 'bg-[#EF4444]/15 border-[#EF4444]/40 text-[#FCA5A5]'
-                        : order.status === 'completed'
-                          ? 'bg-[#22C55E]/15 border-[#22C55E]/40 text-[#86EFAC]'
-                          : 'bg-[#F5B900]/15 border-[#F5B900]/45 text-[#F5B900]'
-                    }`}
-                  >
-                    {ORDER_STATUS_LABELS[order.status]}
-                  </span>
-                </div>
-                <p className="text-[11px] text-[#9CA3AF] font-mono tabular-nums mt-0.5">
-                  Realizado em {formatDateTimeBR(order.createdAtMs)}
-                </p>
-              </div>
+              <p className={`text-xs ${tokens.textSecondary} mt-0.5`}>
+                {order.status === 'completed'
+                  ? `Concluído em ${formatDateTimeBR(order.updatedAtMs)}`
+                  : isNegativeTerminal
+                    ? `Encerrado em ${formatDateTimeBR(order.updatedAtMs)}`
+                    : `Realizado em ${formatDateTimeBR(order.createdAtMs)}`}
+              </p>
             </div>
 
             <button
@@ -541,7 +643,11 @@ export function PublicOrderTrackingView({
               onClick={() => void loadInitial(true)}
               disabled={refreshing}
               aria-busy={refreshing}
-              className="min-h-[38px] px-3.5 rounded-xl border border-[#F5B900]/65 bg-[#1B1F2A] hover:bg-[#F5B900]/15 text-xs font-bold text-[#F5B900] inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 disabled:opacity-60"
+              className={`min-h-[38px] px-4 rounded-full border border-[#F5B900]/80 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 disabled:opacity-60 ${
+                isDark
+                  ? 'bg-[#1B1F2A] hover:bg-[#F5B900]/15 text-[#F5B900]'
+                  : 'bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#8A5D00]'
+              }`}
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
@@ -554,46 +660,12 @@ export function PublicOrderTrackingView({
       </header>
 
       {/* Main Content Cards */}
-      <main className="max-w-2xl mx-auto px-3.5 sm:px-6 pt-2 space-y-4">
-        {/* Highlighted Status & Interactive Progress Timeline */}
+      <main className="max-w-2xl mx-auto px-3.5 sm:px-6 pt-3 space-y-4">
+        {/* Connected Visual Timeline & Status Hero Highlight Card */}
         <section
           aria-label="Andamento e linha do tempo do pedido"
-          className="rounded-2xl bg-[#14171F] border border-[#282D3A] p-4 sm:p-5 space-y-4 shadow-[0_10px_28px_rgba(0,0,0,0.3)]"
+          className={`rounded-2xl ${tokens.surfaceCard} p-4 sm:p-5 space-y-4`}
         >
-          {/* Current Status Highlight Banner */}
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[#0D1017] border border-[#F5B900]/35 flex items-center justify-center shrink-0">
-              {renderStatusHeroIcon(order)}
-            </div>
-            <div className="min-w-0 space-y-0.5">
-              <h2 className="font-display text-base sm:text-lg font-extrabold text-white leading-snug">
-                {STATUS_HEADLINES[order.status]}
-              </h2>
-              <p className="text-xs sm:text-[13px] text-[#A0A8B8] leading-snug">
-                {STATUS_DESCRIPTIONS[order.status]}
-              </p>
-            </div>
-          </div>
-
-          {/* Negative Terminal Reason */}
-          {isNegativeTerminal && (
-            <div
-              role="alert"
-              className="p-4 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/35 space-y-1.5"
-            >
-              <p className="text-xs font-bold text-[#FCA5A5]">
-                {order.status === 'rejected'
-                  ? 'Este pedido foi recusado pelo estabelecimento.'
-                  : 'Este pedido foi cancelado.'}
-              </p>
-              {order.rejectionReason && (
-                <p className="text-sm text-white">
-                  Motivo: {order.rejectionReason}
-                </p>
-              )}
-            </div>
-          )}
-
           {/* Connected Horizontal Visual Timeline */}
           {!isNegativeTerminal && (
             <div className="overflow-x-auto pb-1 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]">
@@ -621,20 +693,26 @@ export function PublicOrderTrackingView({
                       {!isLast && (
                         <span
                           aria-hidden="true"
-                          className={`absolute top-4 left-1/2 w-full h-[2px] z-0 ${
-                            connectorActive ? 'bg-[#F5B900]' : 'bg-[#282D3A]'
+                          className={`absolute top-4 left-1/2 w-full h-[2.5px] z-0 ${
+                            connectorActive
+                              ? 'bg-[#F5B900]'
+                              : isDark
+                                ? 'bg-[#2B3140]'
+                                : 'bg-[#DCE1EB]'
                           }`}
                         />
                       )}
 
-                      {/* Node Circle */}
+                      {/* Node Circle (solid MGW Gold for done & current to match reference) */}
                       <span
                         className={`relative z-10 w-8 h-8 rounded-full flex items-center justify-center transition-all ${
                           isCurrent
-                            ? 'bg-[#14171F] border-2 border-[#F5B900] text-[#F5B900] shadow-[0_0_16px_rgba(245,185,0,0.45)]'
+                            ? 'bg-[#F5B900] text-[#111827] ring-4 ring-[#F5B900]/25 shadow-[0_0_18px_rgba(245,185,0,0.45)]'
                             : isDone
-                              ? 'bg-[#F5B900] border border-[#F5B900] text-[#0B0D11]'
-                              : 'bg-[#1C212C] border border-[#2C3344] text-[#6B7280]'
+                              ? 'bg-[#F5B900] text-[#111827]'
+                              : isDark
+                                ? 'bg-[#1D222E] border border-[#2F3648] text-[#8E96A8]'
+                                : 'bg-[#EEF1F7] border border-[#D4DBE7] text-[#64748B]'
                         }`}
                       >
                         {isDone ? (
@@ -647,11 +725,9 @@ export function PublicOrderTrackingView({
                       {/* Step Label */}
                       <span
                         className={`mt-2 text-[10.5px] leading-tight font-semibold ${
-                          isCurrent
-                            ? 'text-[#F5B900] font-bold'
-                            : isDone
-                              ? 'text-[#F3F4F6]'
-                              : 'text-[#6B7280]'
+                          isCurrent || isDone
+                            ? `${tokens.textPrimary} font-bold`
+                            : tokens.textMuted
                         }`}
                       >
                         {STEP_SHORT_LABELS[step]}
@@ -659,11 +735,11 @@ export function PublicOrderTrackingView({
 
                       {/* Real Timestamp or "Agora" Pill */}
                       {isCurrent ? (
-                        <span className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-full bg-[#F5B900] text-[#0B0D11] text-[9.5px] font-extrabold tracking-wide">
+                        <span className="mt-1.5 inline-flex items-center px-2 py-0.5 rounded-full bg-[#F5B900] text-[#111827] text-[9.5px] font-extrabold tracking-wide">
                           Agora
                         </span>
                       ) : stepTime ? (
-                        <span className="mt-1 text-[10px] font-mono tabular-nums text-[#9CA3AF]">
+                        <span className={`mt-1 text-[10px] font-mono tabular-nums ${tokens.textMuted}`}>
                           {formatTimeBR(stepTime)}
                         </span>
                       ) : null}
@@ -674,30 +750,88 @@ export function PublicOrderTrackingView({
             </div>
           )}
 
+          {/* Negative Terminal Reason */}
+          {isNegativeTerminal && (
+            <div
+              role="alert"
+              className={`p-4 rounded-xl space-y-1.5 ${tokens.dangerBanner}`}
+            >
+              <p className={`text-xs font-bold ${tokens.dangerText}`}>
+                {order.status === 'rejected'
+                  ? 'Este pedido foi recusado pelo estabelecimento.'
+                  : 'Este pedido foi cancelado.'}
+              </p>
+              {order.rejectionReason && (
+                <p className={`text-sm font-medium ${tokens.textPrimary}`}>
+                  Motivo: {order.rejectionReason}
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* Current Status Gradient Highlight Banner (matches Ref 2 Panel 5) */}
+          <div
+            className={`relative overflow-hidden rounded-2xl p-4 flex items-center justify-between gap-3 border ${
+              isNegativeTerminal
+                ? tokens.dangerBanner
+                : isDark
+                  ? 'bg-gradient-to-r from-[#16140F] via-[#1B170C] to-[#3B2C06] border-[#F5B900]/45'
+                  : 'bg-gradient-to-r from-[#FFFDF5] via-[#FFF8DE] to-[#FDEAA7] border-[#F5B900]/65'
+            }`}
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 border ${
+                  isNegativeTerminal
+                    ? tokens.dangerBanner
+                    : isDark
+                      ? 'bg-[#F5B900]/15 border-[#F5B900]/40'
+                      : 'bg-white border-[#F5B900]/55 shadow-sm'
+                }`}
+              >
+                {renderStatusHeroIcon(order)}
+              </div>
+              <div className="min-w-0 space-y-0.5">
+                <h2 className={`font-display text-sm sm:text-base font-extrabold ${tokens.textPrimary} leading-snug`}>
+                  {STATUS_HEADLINES[order.status]}
+                </h2>
+                <p className={`text-xs ${tokens.textSecondary} leading-snug`}>
+                  {STATUS_DESCRIPTIONS[order.status]}
+                </p>
+              </div>
+            </div>
+
+            {!isNegativeTerminal && order.fulfillmentType === 'delivery' && (
+              <div className="hidden min-[390px]:block">
+                <DeliveryScooterAccentSvg />
+              </div>
+            )}
+          </div>
+
           {/* Honest Forecast & Order Type Box */}
-          <div className="rounded-xl bg-[#0D1017] border border-[#242936] p-3 grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
-            <div className="flex items-start gap-2.5 min-w-0 min-[360px]:pr-2 min-[360px]:border-r min-[360px]:border-[#242936]">
-              <Clock className="w-5 h-5 text-[#F5B900] shrink-0 mt-0.5" aria-hidden="true" />
+          <div className={`rounded-xl ${tokens.surfaceDeep} p-3 grid grid-cols-1 min-[360px]:grid-cols-2 gap-3`}>
+            <div className={`flex items-start gap-2.5 min-w-0 min-[360px]:pr-2 min-[360px]:border-r ${tokens.divider}`}>
+              <Clock className={`w-5 h-5 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
               <div className="min-w-0">
-                <p className="text-[11px] text-[#9CA3AF]">
+                <p className={`text-[11px] ${tokens.textMuted}`}>
                   {order.fulfillmentType === 'delivery'
                     ? 'Previsão de entrega'
                     : 'Previsão de retirada'}
                 </p>
                 {order.status === 'completed' ? (
-                  <p className="text-sm font-extrabold text-[#22C55E] mt-0.5">
+                  <p className={`text-sm font-extrabold ${tokens.successText} mt-0.5`}>
                     Concluído às {formatTimeBR(stepTimestamps.completed || order.updatedAtMs)}
                   </p>
                 ) : isNegativeTerminal ? (
-                  <p className="text-sm font-extrabold text-[#FCA5A5] mt-0.5">
+                  <p className={`text-sm font-extrabold ${tokens.dangerText} mt-0.5`}>
                     Pedido encerrado
                   </p>
                 ) : (
                   <>
-                    <p className="text-sm font-extrabold text-[#F5B900] mt-0.5">
+                    <p className={`text-sm font-extrabold ${tokens.accentTextStrong} mt-0.5`}>
                       Atualização em andamento
                     </p>
-                    <p className="text-[10.5px] text-[#8E96A8] leading-tight mt-0.5">
+                    <p className={`text-[10.5px] ${tokens.textMuted} leading-tight mt-0.5`}>
                       O estabelecimento atualizará o andamento do pedido.
                     </p>
                   </>
@@ -707,13 +841,13 @@ export function PublicOrderTrackingView({
 
             <div className="flex items-start gap-2.5 min-w-0">
               {order.fulfillmentType === 'delivery' ? (
-                <Home className="w-5 h-5 text-[#F5B900] shrink-0 mt-0.5" aria-hidden="true" />
+                <Home className={`w-5 h-5 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
               ) : (
-                <Store className="w-5 h-5 text-[#F5B900] shrink-0 mt-0.5" aria-hidden="true" />
+                <Store className={`w-5 h-5 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
               )}
               <div className="min-w-0">
-                <p className="text-[11px] text-[#9CA3AF]">Tipo de pedido</p>
-                <p className="text-sm sm:text-base font-extrabold text-white mt-0.5">
+                <p className={`text-[11px] ${tokens.textMuted}`}>Tipo de pedido</p>
+                <p className={`text-sm sm:text-base font-extrabold ${tokens.textPrimary} mt-0.5`}>
                   {order.fulfillmentType === 'delivery'
                     ? 'Entrega'
                     : 'Retirada no balcão'}
@@ -727,14 +861,14 @@ export function PublicOrderTrackingView({
         {shouldShowOrderPixPaymentBox(order) && (
           <section
             data-testid="tracking-pix-card"
-            className="rounded-2xl bg-[#14171F] border border-[#F5B900]/55 p-4 sm:p-5 space-y-3"
+            className={`rounded-2xl ${tokens.surfaceCard} !border-[#F5B900]/65 p-4 sm:p-5 space-y-3`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <h2 className="text-sm font-bold text-white">
+                <h2 className={`text-sm font-bold ${tokens.textPrimary}`}>
                   Pagar com Pix (opcional antecipar)
                 </h2>
-                <p className="text-xs text-[#9CA3AF]">
+                <p className={`text-xs ${tokens.textMuted}`}>
                   Se preferir, você também pode pagar na{' '}
                   {order.fulfillmentType === 'delivery'
                     ? 'entrega'
@@ -742,17 +876,17 @@ export function PublicOrderTrackingView({
                   .
                 </p>
               </div>
-              <span className="font-mono tabular-nums text-sm font-extrabold text-[#F5B900] bg-[#F5B900]/10 border border-[#F5B900]/35 px-2.5 py-1 rounded-lg">
+              <span className={`font-mono tabular-nums text-sm font-extrabold px-2.5 py-1 rounded-lg ${tokens.accentPillBg}`}>
                 {formatCurrencyBRL(order.totalAmount)}
               </span>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#0D1017] border border-[#242936] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className={`p-3 rounded-xl ${tokens.surfaceDeep} flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
               <div className="min-w-0">
-                <p className="text-[11px] text-[#9CA3AF]">Chave Pix da loja</p>
+                <p className={`text-[11px] ${tokens.textMuted}`}>Chave Pix da loja</p>
                 <p
                   data-testid="tracking-pix-key-value"
-                  className="text-sm font-mono text-white break-all select-all mt-0.5"
+                  className={`text-sm font-mono font-semibold ${tokens.textPrimary} break-all select-all mt-0.5`}
                 >
                   {order.storePixKey}
                 </p>
@@ -762,10 +896,10 @@ export function PublicOrderTrackingView({
                 type="button"
                 data-testid="copy-pix-key-btn"
                 onClick={() => void handleCopyPixKey(order.storePixKey)}
-                className={`min-h-[40px] px-4 rounded-xl text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                className={`min-h-[40px] px-4 rounded-full text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
                   copiedPix
                     ? 'bg-[#22C55E] text-[#0B0D11]'
-                    : 'bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11]'
+                    : tokens.primaryBtn
                 }`}
               >
                 {copiedPix ? (
@@ -787,12 +921,12 @@ export function PublicOrderTrackingView({
         {/* Order Summary Card */}
         <section
           aria-label="Resumo do pedido"
-          className="rounded-2xl bg-[#14171F] border border-[#282D3A] p-4 sm:p-5 space-y-4"
+          className={`rounded-2xl ${tokens.surfaceCard} p-4 sm:p-5 space-y-4`}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-[#242936] pb-3">
+          <div className={`flex items-center justify-between gap-2 border-b ${tokens.divider} pb-3`}>
             <div className="flex items-center gap-2 min-w-0">
-              <FileText className="w-4 h-4 text-[#F5B900] shrink-0" aria-hidden="true" />
-              <h2 className="text-sm sm:text-base font-extrabold text-white">
+              <FileText className={`w-4 h-4 ${tokens.accentText} shrink-0`} aria-hidden="true" />
+              <h2 className={`text-sm sm:text-base font-extrabold ${tokens.textPrimary}`}>
                 Resumo do Pedido
               </h2>
             </div>
@@ -801,7 +935,7 @@ export function PublicOrderTrackingView({
               type="button"
               onClick={() => setDetailsExpanded((v) => !v)}
               aria-expanded={detailsExpanded}
-              className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#F5B900] hover:text-[#FFC928] cursor-pointer shrink-0 whitespace-nowrap"
+              className={`inline-flex items-center gap-0.5 text-xs font-semibold ${tokens.accentText} hover:underline cursor-pointer shrink-0 whitespace-nowrap`}
             >
               <span>{detailsExpanded ? 'Ocultar histórico' : 'Ver detalhes'}</span>
               <ChevronRight
@@ -814,7 +948,7 @@ export function PublicOrderTrackingView({
           </div>
 
           {/* Items List */}
-          <div className="divide-y divide-[#242936]">
+          <div className={`divide-y ${isDark ? 'divide-[#242936]' : 'divide-[#E2E6EF]'}`}>
             {order.items.map((item) => {
               const photoUrl = itemImagesMap.get(`${item.itemKind}:${item.refId}`);
               return (
@@ -822,7 +956,7 @@ export function PublicOrderTrackingView({
                   key={item.id}
                   className="py-3 first:pt-0 last:pb-0 flex items-center gap-3"
                 >
-                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden bg-[#0D1017] border border-[#242936] flex items-center justify-center shrink-0">
+                  <div className={`w-16 h-16 sm:w-20 sm:h-20 rounded-xl overflow-hidden ${tokens.mediaBox} flex items-center justify-center shrink-0`}>
                     {hasUsableImage(photoUrl) ? (
                       <img
                         src={photoUrl}
@@ -833,19 +967,19 @@ export function PublicOrderTrackingView({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <ShoppingBag className="w-5 h-5 text-[#F5B900]" aria-hidden="true" />
+                      <ShoppingBag className={`w-5 h-5 ${tokens.accentText}`} aria-hidden="true" />
                     )}
                   </div>
 
                   <div className="min-w-0 flex-1 space-y-1">
-                    <p className="text-sm sm:text-[15px] font-extrabold text-white leading-snug">
+                    <p className={`text-sm sm:text-[15px] font-extrabold ${tokens.textPrimary} leading-snug`}>
                       {item.itemName}
                     </p>
                     {item.itemKind === 'product' &&
                       item.unitLabel &&
                       ((item.conversionFactor ?? 1) > 1 ||
                         (item.unitLabel !== 'unidade' && item.unitLabel !== 'combo')) && (
-                        <p className="text-xs text-[#D1D5DB]">
+                        <p className={`text-xs ${tokens.textSecondary}`}>
                           {item.unitLabel}
                           {item.conversionFactor &&
                           item.conversionFactor > 1 &&
@@ -855,20 +989,20 @@ export function PublicOrderTrackingView({
                         </p>
                       )}
                     {item.selectedAddons?.map((group) => (
-                      <p key={group.groupId} className="text-xs text-[#D1D5DB]">
-                        <span className="text-[#F5B900]">{group.groupName}:</span>{' '}
+                      <p key={group.groupId} className={`text-xs ${tokens.textSecondary}`}>
+                        <span className={`font-semibold ${tokens.accentText}`}>{group.groupName}:</span>{' '}
                         {group.options.map((option) => option.name).join(', ')}
                       </p>
                     ))}
                     {item.itemNote && (
-                      <p className="text-xs text-[#9CA3AF]">Obs: {item.itemNote}</p>
+                      <p className={`text-xs ${tokens.textMuted}`}>Obs: {item.itemNote}</p>
                     )}
-                    <p className="text-base font-extrabold text-[#F5B900] font-mono tabular-nums pt-0.5">
+                    <p className={`text-base font-extrabold ${tokens.accentTextStrong} font-mono tabular-nums pt-0.5`}>
                       {formatCurrencyBRL(item.lineTotal)}
                     </p>
                   </div>
 
-                  <span className="px-3 py-1.5 rounded-xl bg-[#0D1017] border border-[#2C3344] text-xs font-bold text-white font-mono tabular-nums shrink-0">
+                  <span className={`px-3 py-1.5 rounded-xl ${tokens.surfaceDeep} text-xs font-bold ${tokens.textPrimary} font-mono tabular-nums shrink-0`}>
                     Qtd: {item.quantity}
                   </span>
                 </div>
@@ -877,38 +1011,38 @@ export function PublicOrderTrackingView({
           </div>
 
           {/* Payment & Totals Breakdown */}
-          <div className="pt-3 border-t border-[#242936] space-y-2.5 text-xs sm:text-sm">
-            <div className="flex items-center justify-between gap-2 text-[#D1D5DB]">
+          <div className={`pt-3 border-t ${tokens.divider} space-y-2.5 text-xs sm:text-sm`}>
+            <div className={`flex items-center justify-between gap-2 ${tokens.textSecondary}`}>
               <div className="flex items-center gap-2 min-w-0">
-                <CreditCard className="w-4 h-4 text-[#F5B900] shrink-0" aria-hidden="true" />
+                <CreditCard className={`w-4 h-4 ${tokens.accentText} shrink-0`} aria-hidden="true" />
                 <span>Subtotal</span>
               </div>
-              <span className="font-mono tabular-nums font-semibold text-white">
+              <span className={`font-mono tabular-nums font-semibold ${tokens.textPrimary}`}>
                 {formatCurrencyBRL(order.subtotalAmount)}
               </span>
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[#D1D5DB]">
+            <div className={`flex items-center justify-between gap-2 ${tokens.textSecondary}`}>
               <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                <span className="text-[#9CA3AF]">Pagamento</span>
-                <span className="inline-flex items-center gap-1.5 font-bold text-white">
+                <span className={tokens.textMuted}>Pagamento</span>
+                <span className={`inline-flex items-center gap-1.5 font-bold ${tokens.textPrimary}`}>
                   {renderPaymentMethodIcon(order.paymentMethod)}
                   <span>{order.paymentMethod}</span>
                 </span>
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-[#0D1017] border border-[#2C3344] text-[#A0A8B8]">
+                <span className={`text-[11px] px-2 py-0.5 rounded-full ${tokens.surfaceDeep} ${tokens.textMuted}`}>
                   {paymentStatusText}
                 </span>
               </div>
               {order.paymentMethod === 'Dinheiro' && order.changeFor ? (
-                <span className="text-xs font-mono tabular-nums text-[#F5B900] shrink-0">
+                <span className={`text-xs font-mono tabular-nums font-semibold ${tokens.accentTextStrong} shrink-0`}>
                   Troco p/ {formatCurrencyBRL(order.changeFor)}
                 </span>
               ) : null}
             </div>
 
-            <div className="flex items-center justify-between gap-2 text-[#D1D5DB]">
+            <div className={`flex items-center justify-between gap-2 ${tokens.textSecondary}`}>
               <div className="flex items-center gap-2 min-w-0">
-                <Truck className="w-4 h-4 text-[#F5B900] shrink-0" aria-hidden="true" />
+                <Truck className={`w-4 h-4 ${tokens.accentText} shrink-0`} aria-hidden="true" />
                 <div className="min-w-0">
                   <span>
                     {order.fulfillmentType === 'delivery'
@@ -917,7 +1051,7 @@ export function PublicOrderTrackingView({
                   </span>
                   {order.fulfillmentType === 'delivery' &&
                     (order.deliveryFeeRule || order.deliveryFreeApplied) && (
-                      <span className="block text-[11px] text-[#9CA3AF] truncate">
+                      <span className={`block text-[11px] ${tokens.textMuted} truncate`}>
                         {formatDeliveryFeeRuleLabel(
                           order.deliveryFeeRule,
                           order.deliveryFreeApplied,
@@ -926,42 +1060,42 @@ export function PublicOrderTrackingView({
                     )}
                 </div>
               </div>
-              <span className="font-mono tabular-nums font-semibold text-white shrink-0">
+              <span className={`font-mono tabular-nums font-semibold ${tokens.textPrimary} shrink-0`}>
                 {order.deliveryFee <= 0
                   ? 'Grátis'
                   : formatCurrencyBRL(order.deliveryFee)}
               </span>
             </div>
 
-            <div className="flex items-center justify-between pt-2.5 border-t border-[#242936]">
-              <span className="text-base sm:text-lg font-extrabold text-[#F5B900]">
+            <div className={`flex items-center justify-between pt-2.5 border-t ${tokens.divider}`}>
+              <span className={`text-base sm:text-lg font-extrabold ${tokens.accentTextStrong}`}>
                 Total
               </span>
-              <span className="text-lg sm:text-xl font-extrabold text-[#F5B900] font-mono tabular-nums">
+              <span className={`text-lg sm:text-xl font-extrabold ${tokens.accentTextStrong} font-mono tabular-nums`}>
                 {formatCurrencyBRL(order.totalAmount)}
               </span>
             </div>
           </div>
 
           {/* Fulfillment Address / Pickup Details */}
-          <div className="p-3.5 rounded-xl bg-[#0D1017] border border-[#242936] space-y-2 text-xs">
+          <div className={`p-3.5 rounded-xl ${tokens.surfaceDeep} space-y-2 text-xs`}>
             <div className="flex items-start gap-2.5">
-              <MapPin className="w-4 h-4 text-[#F5B900] shrink-0 mt-0.5" aria-hidden="true" />
+              <MapPin className={`w-4 h-4 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
               <div className="min-w-0 space-y-0.5">
-                <p className="text-[#9CA3AF]">
+                <p className={tokens.textMuted}>
                   {order.fulfillmentType === 'delivery'
                     ? 'Endereço de entrega'
                     : 'Local de retirada'}
                 </p>
                 {order.fulfillmentType === 'delivery' ? (
                   <>
-                    <p className="font-semibold text-white leading-snug">
+                    <p className={`font-semibold ${tokens.textPrimary} leading-snug`}>
                       {order.deliveryAddress}
                     </p>
                     {(order.deliveryNeighborhood ||
                       order.deliveryCity ||
                       order.deliveryRegionName) && (
-                      <p className="text-[#D1D5DB]">
+                      <p className={tokens.textSecondary}>
                         {[
                           order.deliveryNeighborhood
                             ? `Bairro ${order.deliveryNeighborhood}`
@@ -973,17 +1107,17 @@ export function PublicOrderTrackingView({
                       </p>
                     )}
                     {order.deliveryReference && (
-                      <p className="text-[#A0A8B8]">
+                      <p className={tokens.textMuted}>
                         Referência / Complemento: {order.deliveryReference}
                       </p>
                     )}
                   </>
                 ) : (
                   <>
-                    <p className="font-semibold text-white leading-snug">
+                    <p className={`font-semibold ${tokens.textPrimary} leading-snug`}>
                       {order.storeAddress || order.storeName}
                     </p>
-                    <p className="text-[#A0A8B8]">
+                    <p className={tokens.textMuted}>
                       O pedido será retirado diretamente no local.
                     </p>
                   </>
@@ -992,11 +1126,11 @@ export function PublicOrderTrackingView({
             </div>
 
             {order.customerNote && (
-              <div className="flex items-start gap-2.5 pt-2 border-t border-[#242936]">
-                <Package className="w-4 h-4 text-[#F5B900] shrink-0 mt-0.5" aria-hidden="true" />
+              <div className={`flex items-start gap-2.5 pt-2 border-t ${tokens.divider}`}>
+                <Package className={`w-4 h-4 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
                 <div className="min-w-0">
-                  <p className="text-[#9CA3AF]">Observação do pedido</p>
-                  <p className="font-medium text-white mt-0.5">
+                  <p className={tokens.textMuted}>Observação do pedido</p>
+                  <p className={`font-medium ${tokens.textPrimary} mt-0.5`}>
                     {order.customerNote}
                   </p>
                 </div>
@@ -1006,25 +1140,25 @@ export function PublicOrderTrackingView({
 
           {/* Expanded History Timeline */}
           {detailsExpanded && order.statusHistory.length > 0 && (
-            <div className="pt-2 border-t border-[#242936] space-y-2.5">
-              <h3 className="text-xs font-bold uppercase tracking-wide text-[#9CA3AF]">
+            <div className={`pt-2 border-t ${tokens.divider} space-y-2.5`}>
+              <h3 className={`text-xs font-bold uppercase tracking-wide ${tokens.textMuted}`}>
                 Histórico de atualizações
               </h3>
               <div className="space-y-2">
                 {order.statusHistory.map((ev) => (
                   <div
                     key={ev.id}
-                    className="flex items-start justify-between gap-3 text-xs border-b border-[#242936]/70 last:border-b-0 pb-2 last:pb-0"
+                    className={`flex items-start justify-between gap-3 text-xs border-b ${tokens.divider} last:border-b-0 pb-2 last:pb-0`}
                   >
                     <div>
-                      <p className="font-semibold text-white">
+                      <p className={`font-semibold ${tokens.textPrimary}`}>
                         {ORDER_STATUS_LABELS[ev.toStatus]}
                       </p>
                       {ev.reason && (
-                        <p className="text-[#9CA3AF] mt-0.5">Motivo: {ev.reason}</p>
+                        <p className={`${tokens.textMuted} mt-0.5`}>Motivo: {ev.reason}</p>
                       )}
                     </div>
-                    <span className="font-mono tabular-nums text-[#9CA3AF] shrink-0">
+                    <span className={`font-mono tabular-nums ${tokens.textMuted} shrink-0`}>
                       {formatTimeBR(ev.createdAtMs)}
                     </span>
                   </div>
@@ -1040,7 +1174,7 @@ export function PublicOrderTrackingView({
             href={storeWhatsappUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="w-full min-h-[50px] px-4 rounded-2xl bg-[#14171F] border border-[#282D3A] hover:border-[#22C55E]/70 text-sm font-bold text-white flex items-center justify-between gap-3 transition-colors"
+            className={`w-full min-h-[50px] px-4 rounded-2xl ${tokens.surfaceCard} hover:border-[#22C55E]/70 text-sm font-bold ${tokens.textPrimary} flex items-center justify-between gap-3 transition-colors`}
           >
             <span className="inline-flex items-center gap-3 min-w-0">
               <span className="w-8 h-8 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/40 flex items-center justify-center shrink-0">
@@ -1055,11 +1189,11 @@ export function PublicOrderTrackingView({
         )}
 
         {/* Persistent Return Assurance Notice */}
-        <div className="rounded-2xl bg-[#14171F] border border-[#282D3A] px-4 py-3 flex items-center gap-3">
-          <span className="w-8 h-8 rounded-full bg-[#F5B900]/15 border border-[#F5B900]/35 flex items-center justify-center shrink-0">
-            <Info className="w-4 h-4 text-[#F5B900]" aria-hidden="true" />
+        <div className={`rounded-2xl ${tokens.surfaceCard} px-4 py-3 flex items-center gap-3`}>
+          <span className="w-8 h-8 rounded-full bg-[#F5B900]/15 border border-[#F5B900]/40 flex items-center justify-center shrink-0">
+            <Info className={`w-4 h-4 ${tokens.accentText}`} aria-hidden="true" />
           </span>
-          <p className="text-xs sm:text-[13px] text-[#D1D5DB] leading-snug">
+          <p className={`text-xs sm:text-[13px] ${tokens.textSecondary} leading-snug`}>
             Você pode voltar aqui a qualquer momento para acompanhar seu pedido.
           </p>
         </div>
@@ -1069,9 +1203,9 @@ export function PublicOrderTrackingView({
           <button
             type="button"
             onClick={() => onBackToMenu(order.storeSlug)}
-            className="w-full min-h-[50px] px-4 rounded-2xl bg-[#14171F] border-2 border-[#F5B900] hover:bg-[#F5B900]/10 text-sm font-extrabold text-white inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            className={`w-full min-h-[50px] px-5 rounded-full ${tokens.surfaceCard} !border-2 !border-[#F5B900] hover:bg-[#F5B900]/10 text-sm font-extrabold ${tokens.textPrimary} inline-flex items-center justify-center gap-2 cursor-pointer transition-colors`}
           >
-            <Home className="w-4 h-4 text-[#F5B900]" aria-hidden="true" />
+            <Home className={`w-4 h-4 ${tokens.accentText}`} aria-hidden="true" />
             <span>Voltar para o cardápio</span>
           </button>
         )}

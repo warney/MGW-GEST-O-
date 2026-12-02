@@ -1,26 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
-  ArrowLeft,
-  Banknote,
+  Bike,
   Check,
   CheckCircle2,
   ChevronRight,
   Clock,
-  CreditCard,
   Crown,
   CupSoda,
   Flame,
+  Gift,
   Hamburger,
-  Layers,
+  Info,
   MapPin,
+  Menu,
   MessageCircle,
   Minus,
+  Moon,
   Package,
   Phone,
   Plus,
   PlusCircle,
-  QrCode,
   RefreshCw,
   Repeat2,
   Search,
@@ -30,13 +30,15 @@ import {
   ShoppingBag,
   ShoppingCart,
   Store,
+  Sun,
   ThumbsUp,
-  Trash2,
   Truck,
   Users,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
+import { MenuThemeToggle } from './MenuThemeToggle';
+import { PublicMenuCartFlow, type CheckoutStep } from './PublicMenuCartFlow';
 import { PWAInstallButton } from './PWAInstallButton';
 import { PublicMenuPromoCarousel } from './DigitalMenuPromoBanners';
 import {
@@ -60,10 +62,14 @@ import { formatCurrencyBRL } from '../utils/finance';
 import { createAdegaSaleIdempotencyKey } from '../utils/adegaSales';
 import { formatStockQty, roundQty } from '../utils/inventory';
 import {
-  formatDeliveryFeeRuleLabel,
   getPublicServedNeighborhoodOptions,
   resolveDeliveryCoverageAndFee,
 } from '../utils/deliveryRegions';
+import {
+  getMenuThemeTokens,
+  type MenuThemeMode,
+  useMenuTheme,
+} from '../utils/menuTheme';
 import {
   buildWhatsappUrl,
   computeCartSummary,
@@ -85,6 +91,8 @@ import {
   parseStoredCustomerHistoryToken,
   buildPublicProductSaleOptions,
   type ComboPromoBadge,
+  composeDeliveryAddressLine,
+  composeDeliveryReferenceLine,
   computeCashChangeAmount,
   computeComboSavings,
   computeMenuCategoryCounts,
@@ -92,6 +100,7 @@ import {
   formatCategorySectionTitle,
   formatCategoryTabLabel,
   formatComboComposition,
+  formatPhoneMaskBR,
   formatProductVolumeBadge,
   getAdegaProductStockPresentation,
   getStoreMonogram,
@@ -99,6 +108,7 @@ import {
   isBeverageCategory,
   matchesAdegaComboSearch,
   matchesAdegaProductSearch,
+  normalizeDigitalMenuHomeSectionsOrder,
   parseStoredCart,
   parseStoredCustomerProfile,
   type PublicProductSaleOption,
@@ -107,6 +117,8 @@ import {
   serializeStoredCustomerProfile,
   shouldShowComboComposition,
   splitComboTitleHighlight,
+  splitLegacyDeliveryAddress,
+  validateCustomerIdentificationStep,
 } from '../utils/menuPresentation';
 
 interface PublicMenuViewProps {
@@ -114,11 +126,11 @@ interface PublicMenuViewProps {
   onOrderCreated: (trackingToken: string) => void;
   initialPayload?: PublicDigitalMenuPayload | null;
   initialActiveOrders?: StoredTrackedOrder[];
+  initialTheme?: MenuThemeMode;
+  initialMerchandising?: PublicMenuMerchandisingPayload;
 }
 
 type MenuCategoryFilter = 'all' | 'combos' | string;
-
-type CheckoutStep = 'cart' | 'details' | 'review';
 
 type InspectItemState =
   | { kind: 'combo'; combo: PublicCatalogCombo }
@@ -166,17 +178,10 @@ function ComboPromoBadgePill({ badge }: { badge: ComboPromoBadge }) {
         : Users;
 
   return (
-    <span className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1.5 rounded-full bg-[#0B0D11]/88 backdrop-blur-sm border border-[#F5B900]/35 px-2 py-1 shadow-[0_4px_12px_rgba(0,0,0,0.55)]">
-      <span className="w-5 h-5 rounded-full bg-[#F5B900] text-[#0B0D11] flex items-center justify-center shrink-0">
-        <Icon className="w-3 h-3 stroke-[2.4]" aria-hidden="true" />
-      </span>
-      <span className="flex flex-col leading-none text-left">
-        <span className="text-[9px] font-extrabold tracking-wide text-[#F5B900] uppercase">
-          {badge.line1}
-        </span>
-        <span className="text-[8.5px] font-extrabold tracking-wide text-white uppercase mt-0.5">
-          {badge.line2}
-        </span>
+    <span className="pointer-events-none absolute top-1.5 left-1.5 z-10 max-w-[calc(100%-12px)] inline-flex items-center gap-1 rounded-full bg-[#F5B900] text-[#111827] px-2 py-0.5 shadow-[0_3px_10px_rgba(0,0,0,0.35)]">
+      <Icon className="w-3 h-3 stroke-[2.5] shrink-0" aria-hidden="true" />
+      <span className="text-[9.5px] font-extrabold tracking-tight uppercase truncate leading-tight">
+        {badge.line1} {badge.line2}
       </span>
     </span>
   );
@@ -187,7 +192,12 @@ export function PublicMenuView({
   onOrderCreated,
   initialPayload,
   initialActiveOrders,
+  initialTheme,
+  initialMerchandising,
 }: PublicMenuViewProps) {
+  const { theme, isDark, toggleTheme } = useMenuTheme(initialTheme);
+  const tokens = useMemo(() => getMenuThemeTokens(theme), [theme]);
+
   const initialStoredProfile = useMemo(() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -199,8 +209,15 @@ export function PublicMenuView({
     }
   }, []);
 
+  const legacyAddressSplit = useMemo(
+    () => splitLegacyDeliveryAddress(initialStoredProfile?.deliveryAddress ?? ''),
+    [initialStoredProfile],
+  );
+
   const [payload, setPayload] = useState<PublicDigitalMenuPayload | null>(initialPayload ?? null);
-  const [merchandising, setMerchandising] = useState<PublicMenuMerchandisingPayload>({ customerItems: [], bestSellers: [] });
+  const [merchandising, setMerchandising] = useState<PublicMenuMerchandisingPayload>(
+    () => initialMerchandising ?? { customerItems: [], bestSellers: [] },
+  );
   const [historyToken, setHistoryToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -233,6 +250,18 @@ export function PublicMenuView({
   const [deliveryAddress, setDeliveryAddress] = useState(
     initialStoredProfile?.deliveryAddress ?? '',
   );
+  const [deliveryStreet, setDeliveryStreet] = useState(
+    initialStoredProfile?.deliveryStreet ?? legacyAddressSplit.street,
+  );
+  const [deliveryNumber, setDeliveryNumber] = useState(
+    initialStoredProfile?.deliveryNumber ?? legacyAddressSplit.number,
+  );
+  const [hasNoNumber, setHasNoNumber] = useState(
+    initialStoredProfile?.hasNoNumber ?? legacyAddressSplit.hasNoNumber,
+  );
+  const [deliveryComplement, setDeliveryComplement] = useState(
+    initialStoredProfile?.deliveryComplement ?? '',
+  );
   const [deliveryReference, setDeliveryReference] = useState(
     initialStoredProfile?.deliveryReference ?? '',
   );
@@ -256,6 +285,7 @@ export function PublicMenuView({
       initialStoredProfile?.customerName ||
         initialStoredProfile?.customerPhone ||
         initialStoredProfile?.deliveryAddress ||
+        initialStoredProfile?.deliveryStreet ||
         initialStoredProfile?.deliveryNeighborhood,
     ),
   );
@@ -263,8 +293,11 @@ export function PublicMenuView({
   const [checkoutStep, setCheckoutStep] = useState<CheckoutStep>('cart');
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [checkoutFieldError, setCheckoutFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
+  const [storeMenuOpen, setStoreMenuOpen] = useState(false);
+  const [searchExpanded, setSearchExpanded] = useState(false);
 
   const [inspectItem, setInspectItem] = useState<InspectItemState>(null);
   const [modalQty, setModalQty] = useState(1);
@@ -381,6 +414,10 @@ export function PublicMenuView({
   const isAdega = storeSegment === 'adega';
 
   useEffect(() => {
+    if (initialMerchandising !== undefined) {
+      setMerchandising(initialMerchandising);
+      return;
+    }
     if (!store) {
       setMerchandising({ customerItems: [], bestSellers: [] });
       return;
@@ -400,7 +437,7 @@ export function PublicMenuView({
       .then((result) => { if (!cancelled) setMerchandising(result); })
       .catch(() => { if (!cancelled) setMerchandising((current) => ({ ...current, customerItems: [] })); });
     return () => { cancelled = true; };
-  }, [store?.slug, historyToken, customerPhone]);
+  }, [store?.slug, historyToken, customerPhone, initialMerchandising]);
 
   useEffect(() => {
     if (!store || !isAdega || typeof window === 'undefined') {
@@ -452,12 +489,14 @@ export function PublicMenuView({
   }, [store]);
 
   useEffect(() => {
-    if (!inspectItem && !mobileCartOpen && !showAgeModal) return;
+    if (!inspectItem && !mobileCartOpen && !showAgeModal && !storeMenuOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (showAgeModal) {
           setShowAgeModal(false);
           setPendingAgeAction(null);
+        } else if (storeMenuOpen) {
+          setStoreMenuOpen(false);
         } else if (inspectItem) {
           setInspectItem(null);
         } else if (mobileCartOpen) {
@@ -467,7 +506,7 @@ export function PublicMenuView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [inspectItem, mobileCartOpen, showAgeModal]);
+  }, [inspectItem, mobileCartOpen, showAgeModal, storeMenuOpen]);
 
   useEffect(() => {
     if (!store || restoredCartSlugRef.current !== store.slug) return;
@@ -514,13 +553,42 @@ export function PublicMenuView({
     return computeCartSummary(cart, products, combos, store, fulfillmentType);
   }, [cart, products, combos, store, fulfillmentType]);
 
+  const resolvedDeliveryAddress = useMemo(() => {
+    const composed = composeDeliveryAddressLine({
+      street: deliveryStreet,
+      number: deliveryNumber,
+      hasNoNumber,
+      neighborhood: deliveryNeighborhood,
+      city: deliveryCity,
+    });
+    return composed || deliveryAddress.trim();
+  }, [
+    deliveryStreet,
+    deliveryNumber,
+    hasNoNumber,
+    deliveryNeighborhood,
+    deliveryCity,
+    deliveryAddress,
+  ]);
+
+  const resolvedDeliveryReference = useMemo(() => {
+    const cleanRef = deliveryReference.trim();
+    if (cleanRef.startsWith('Ref:') && !deliveryComplement.trim()) {
+      return cleanRef.slice(0, 140);
+    }
+    return composeDeliveryReferenceLine({
+      complement: deliveryComplement,
+      reference: cleanRef,
+    });
+  }, [deliveryComplement, deliveryReference]);
+
   const coverageResolution = useMemo(() => {
     if (!store) return null;
     return resolveDeliveryCoverageAndFee({
       fulfillmentType,
       neighborhood: deliveryNeighborhood,
       city: deliveryCity,
-      address: deliveryAddress,
+      address: resolvedDeliveryAddress,
       regionId: deliveryRegionId || null,
       subtotal: rawCartSummary.subtotal,
       menuSettings: store,
@@ -533,7 +601,7 @@ export function PublicMenuView({
     fulfillmentType,
     deliveryNeighborhood,
     deliveryCity,
-    deliveryAddress,
+    resolvedDeliveryAddress,
     deliveryRegionId,
     rawCartSummary.subtotal,
     deliveryPricing,
@@ -1027,11 +1095,15 @@ export function PublicMenuView({
           customerName,
           customerPhone,
           fulfillmentType,
-          deliveryAddress,
-          deliveryReference,
+          deliveryAddress: resolvedDeliveryAddress,
+          deliveryReference: resolvedDeliveryReference,
           deliveryNeighborhood,
           deliveryCity,
           deliveryRegionId,
+          deliveryStreet,
+          deliveryNumber,
+          deliveryComplement,
+          hasNoNumber,
           paymentMethod,
         }),
       );
@@ -1045,10 +1117,15 @@ export function PublicMenuView({
     setCustomerName('');
     setCustomerPhone('');
     setDeliveryAddress('');
+    setDeliveryStreet('');
+    setDeliveryNumber('');
+    setDeliveryComplement('');
+    setHasNoNumber(false);
     setDeliveryReference('');
     setDeliveryNeighborhood('');
     setDeliveryCity('');
     setDeliveryRegionId('');
+    setCheckoutFieldError(null);
     setHasSavedProfile(false);
     try {
       window.localStorage.removeItem(CUSTOMER_PROFILE_STORAGE_KEY);
@@ -1061,6 +1138,7 @@ export function PublicMenuView({
 
   function handleSelectServedNeighborhood(value: string) {
     setCheckoutError(null);
+    setCheckoutFieldError(null);
     if (!value || value === '__other__') {
       setDeliveryRegionId('');
       if (value === '__other__') {
@@ -1081,52 +1159,67 @@ export function PublicMenuView({
     setDeliveryCity(matched.city);
   }
 
-  function handleAdvanceToReview(e: React.FormEvent) {
+  function handleChangePhone(rawValue: string) {
+    setCustomerPhone(formatPhoneMaskBR(rawValue));
+    if (checkoutFieldError === 'customerPhone') {
+      setCheckoutFieldError(null);
+    }
+  }
+
+  function handleChangeNeighborhood(value: string) {
+    setDeliveryNeighborhood(value);
+    setDeliveryRegionId('');
+    if (checkoutFieldError === 'deliveryNeighborhood') {
+      setCheckoutFieldError(null);
+    }
+  }
+
+  function handleChangeCity(value: string) {
+    setDeliveryCity(value);
+    setDeliveryRegionId('');
+  }
+
+  function handleToggleHasNoNumber(checked: boolean) {
+    setHasNoNumber(checked);
+    if (checked) {
+      setDeliveryNumber('');
+    }
+    if (checkoutFieldError === 'deliveryNumber') {
+      setCheckoutFieldError(null);
+    }
+  }
+
+  function handleAdvanceFromCustomer(e: FormEvent) {
     e.preventDefault();
     if (!store) return;
 
-    const validation = validateCheckoutPayload(
-      {
-        slug: store.slug,
-        customerName,
-        customerPhone,
-        fulfillmentType,
-        deliveryAddress,
-        deliveryReference,
-        deliveryNeighborhood:
-          fulfillmentType === 'delivery'
-            ? coverageResolution?.matchedNeighborhood || deliveryNeighborhood.trim()
-            : '',
-        deliveryCity:
-          fulfillmentType === 'delivery'
-            ? coverageResolution?.matchedCity || deliveryCity.trim()
-            : '',
-        deliveryRegionId:
-          fulfillmentType === 'delivery'
-            ? (coverageResolution?.matchedRegion?.id ?? (deliveryRegionId || null))
-            : null,
-        paymentMethod,
-        changeFor: parsedChangeForValue(),
-        customerNote,
-        ageConfirmed: isAdega ? ageConfirmed : true,
-      },
-      cartSummary,
-      store,
-      coverageResolution,
-      { businessSegment: storeSegment },
-    );
+    const effectiveNeighborhood =
+      coverageResolution?.matchedNeighborhood || deliveryNeighborhood.trim();
 
-    if (!validation.valid) {
-      if (isAdega && !ageConfirmed) {
-        setShowAgeModal(true);
-      }
-      setCheckoutError(validation.error ?? 'Verifique os dados do pedido.');
+    const stepCheck = validateCustomerIdentificationStep({
+      customerName,
+      customerPhone,
+      fulfillmentType,
+      usesRegionalPricing,
+      deliveryNeighborhood: effectiveNeighborhood,
+      deliveryStreet,
+      deliveryNumber,
+      hasNoNumber,
+      coverageAvailable: coverageResolution?.available,
+      coverageMessage: coverageResolution?.message,
+    });
+
+    if (!stepCheck.valid) {
+      setCheckoutFieldError(stepCheck.field ?? null);
+      setCheckoutError(stepCheck.error ?? 'Verifique seus dados para continuar.');
       return;
     }
 
+    setDeliveryAddress(resolvedDeliveryAddress);
     persistCustomerProfile();
+    setCheckoutFieldError(null);
     setCheckoutError(null);
-    setCheckoutStep('review');
+    setCheckoutStep('payment');
   }
 
   async function handleConfirmOrder() {
@@ -1142,9 +1235,9 @@ export function PublicMenuView({
       customerPhone: customerPhone.trim(),
       fulfillmentType,
       deliveryAddress:
-        fulfillmentType === 'delivery' ? deliveryAddress.trim() : '',
+        fulfillmentType === 'delivery' ? resolvedDeliveryAddress : '',
       deliveryReference:
-        fulfillmentType === 'delivery' ? deliveryReference.trim() : '',
+        fulfillmentType === 'delivery' ? resolvedDeliveryReference : '',
       deliveryNeighborhood:
         fulfillmentType === 'delivery'
           ? coverageResolution?.matchedNeighborhood || deliveryNeighborhood.trim()
@@ -1245,22 +1338,25 @@ export function PublicMenuView({
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#0A0C10] text-[#F3F4F6] p-4 sm:p-6">
+      <div
+        data-menu-theme={theme}
+        className={`min-h-screen ${tokens.pageShell} p-4 sm:p-6`}
+      >
         <div className="max-w-6xl mx-auto space-y-6">
-          <div className="h-52 rounded-2xl bg-[#14171F] border border-[#242936] animate-pulse" />
+          <div className={`h-52 rounded-2xl ${tokens.surfaceCard} animate-pulse`} />
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-7 space-y-4">
-              <div className="h-24 rounded-2xl bg-[#14171F] border border-[#242936] animate-pulse" />
+              <div className={`h-24 rounded-2xl ${tokens.surfaceCard} animate-pulse`} />
               <div className="grid grid-cols-1 gap-3.5">
                 {[1, 2, 3].map((i) => (
                   <div
                     key={i}
-                    className="h-32 rounded-2xl bg-[#14171F] border border-[#242936] animate-pulse"
+                    className={`h-32 rounded-2xl ${tokens.surfaceCard} animate-pulse`}
                   />
                 ))}
               </div>
             </div>
-            <div className="hidden lg:block lg:col-span-5 h-72 rounded-2xl bg-[#14171F] border border-[#242936] animate-pulse" />
+            <div className={`hidden lg:block lg:col-span-5 h-72 rounded-2xl ${tokens.surfaceCard} animate-pulse`} />
           </div>
         </div>
       </div>
@@ -1269,14 +1365,17 @@ export function PublicMenuView({
 
   if (loadError) {
     return (
-      <div className="min-h-screen bg-[#0A0C10] text-[#F3F4F6] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#14171F] border border-[#242936] rounded-2xl p-6 text-center space-y-4">
+      <div
+        data-menu-theme={theme}
+        className={`min-h-screen ${tokens.pageShell} flex items-center justify-center p-6`}
+      >
+        <div className={`max-w-md w-full ${tokens.surfaceCard} rounded-2xl p-6 text-center space-y-4`}>
           <AlertCircle className="w-8 h-8 text-[#EF4444] mx-auto" />
           <div className="space-y-1">
-            <h1 className="text-base font-bold text-[#F3F4F6]">
+            <h1 className={`text-base font-bold ${tokens.textPrimary}`}>
               Não foi possível abrir o cardápio
             </h1>
-            <p className="text-xs text-[#A0A8B8]">{loadError}</p>
+            <p className={`text-xs ${tokens.textMuted}`}>{loadError}</p>
           </div>
           <button
             type="button"
@@ -1293,13 +1392,16 @@ export function PublicMenuView({
 
   if (!payload?.found || !store || !store.isActive) {
     return (
-      <div className="min-h-screen bg-[#0A0C10] text-[#F3F4F6] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-[#14171F] border border-[#242936] rounded-2xl p-6 text-center space-y-3">
-          <Store className="w-8 h-8 text-[#F5B900] mx-auto" />
-          <h1 className="text-lg font-bold text-[#F3F4F6]">
+      <div
+        data-menu-theme={theme}
+        className={`min-h-screen ${tokens.pageShell} flex items-center justify-center p-6`}
+      >
+        <div className={`max-w-md w-full ${tokens.surfaceCard} rounded-2xl p-6 text-center space-y-3`}>
+          <Store className={`w-8 h-8 ${tokens.accentText} mx-auto`} />
+          <h1 className={`text-lg font-bold ${tokens.textPrimary}`}>
             Cardápio indisponível no momento
           </h1>
-          <p className="text-xs text-[#A0A8B8]">
+          <p className={`text-xs ${tokens.textMuted}`}>
             {store && !store.isActive
               ? `${store.storeName} ainda não ativou os pedidos online ou pausou o cardápio digital temporariamente.`
               : 'Nenhum cardápio digital foi encontrado neste endereço.'}
@@ -1322,13 +1424,6 @@ export function PublicMenuView({
     parsedChangeFor,
     cartSummary.totalAmount,
   );
-  const minimumProgressPct =
-    cartSummary.minimumOrderAmount > 0
-      ? Math.min(
-          100,
-          Math.round((cartSummary.subtotal / cartSummary.minimumOrderAmount) * 100),
-        )
-      : 100;
 
   const activeStoreCategories = (payload?.categories ?? [])
     .filter((cat) => cat.active !== false)
@@ -1402,1158 +1497,361 @@ export function PublicMenuView({
     adegaCategoryOrder,
   );
   const comboPromoBadges = resolveComboPromoBadges(combos, products);
+  const homeSectionsOrder = normalizeDigitalMenuHomeSectionsOrder(store.homeSectionsOrder);
+  const firstCatalogSectionKey =
+    homeSectionsOrder.find((key) => key === 'combos' || key === 'products') ?? 'combos';
+  const showMerchandisingSections = categoryFilter === 'all' && !normalizedQuery;
   const infoStripCount = [
     Boolean(store.openingHours),
     Boolean(store.address),
     Boolean(store.phoneWhatsapp),
   ].filter(Boolean).length;
   const cartPanelContent = (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between border-b border-[#242936] pb-3">
-        <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
-            <ShoppingCart className="w-4 h-4 text-[#F5B900]" />
-            <h2 className="text-sm font-bold text-[#F3F4F6]">
-              {checkoutStep === 'cart'
-                ? 'Meu Pedido'
-                : checkoutStep === 'details'
-                  ? 'Entrega e Pagamento'
-                  : 'Revisar e Confirmar Pedido'}
-            </h2>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#9CA3AF]">
-            <span className={checkoutStep === 'cart' ? 'text-[#F5B731] font-semibold' : ''}>
-              1. Sacola
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={checkoutStep === 'details' ? 'text-[#F5B731] font-semibold' : ''}>
-              2. Dados
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className={checkoutStep === 'review' ? 'text-[#F5B731] font-semibold' : ''}>
-              3. Confirmar
-            </span>
-          </div>
-        </div>
-        {cartSummary.totalItemsCount > 0 && (
-          <span className="text-xs font-mono tabular-nums text-[#9CA3AF]">
-            {cartSummary.totalItemsCount}{' '}
-            {cartSummary.totalItemsCount === 1 ? 'item' : 'itens'}
-          </span>
-        )}
-      </div>
-
-      {isClosed && (
-        <div className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5]">
-          {isAdega
-            ? 'O estabelecimento está fechado no momento. Você pode consultar o catálogo, mas o envio de pedidos está temporariamente indisponível.'
-            : 'A lanchonete está fechada no momento. Você pode consultar o cardápio, mas o envio de pedidos está temporariamente indisponível.'}
-        </div>
-      )}
-
-      {cartSummary.missingItems.length > 0 && (
-        <div className="p-3 rounded-xl bg-[#F5B731]/10 border border-[#F5B731]/30 text-xs text-[#FCD34D]">
-          Alguns itens selecionados ficaram indisponíveis e foram removidos do cálculo.
-        </div>
-      )}
-
-      {isAdega && cartSummary.stockErrors.length > 0 && (
-        <div
-          role="alert"
-          className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5] space-y-1"
-        >
-          {cartSummary.stockErrors.map((errMsg, idx) => (
-            <p key={idx}>{errMsg}</p>
-          ))}
-        </div>
-      )}
-
-      {checkoutError && (
-        <div
-          role="alert"
-          className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5]"
-        >
-          {checkoutError}
-        </div>
-      )}
-
-      {cartSummary.lines.length === 0 ? (
-        <div className="py-8 text-center space-y-2.5">
-          <div className="w-12 h-12 rounded-2xl bg-[#181C24] border border-[#232834] flex items-center justify-center mx-auto">
-            <ShoppingBag className="w-5 h-5 text-[#F5B731]" />
-          </div>
-          <p className="text-sm font-semibold text-[#F3F4F6]">
-            Sua sacola está vazia
-          </p>
-          <p className="text-xs text-[#9CA3AF] max-w-[240px] mx-auto">
-            {isAdega
-              ? 'Escolha bebidas, gelo ou combos da adega para montar seu pedido em segundos.'
-              : 'Escolha combos ou lanches do cardápio para montar seu pedido em segundos.'}
-          </p>
-        </div>
-      ) : checkoutStep === 'cart' ? (
-        <>
-          <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
-            {cartSummary.lines.map((line) => (
-              <div
-                key={line.lineKey}
-                className={`p-3 rounded-xl bg-[#0B0D11] border space-y-2 ${
-                  line.stockExceedsAvailable
-                    ? 'border-[#EF4444]/60'
-                    : 'border-[#232834]'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold text-[#F3F4F6] truncate">
-                      {line.name}
-                    </p>
-                    {line.kind === 'product' &&
-                      (line.conversionFactor > 1 ||
-                        (isAdega && line.unitLabel && line.unitLabel !== 'unidade')) && (
-                        <p className="text-[10px] font-semibold text-[#F5B900] mt-0.5">
-                          {line.unitLabel}
-                          {line.conversionFactor > 1
-                            ? ` · Consome ${formatStockQty(line.baseQuantity, 'un')} do estoque`
-                            : ''}
-                        </p>
-                      )}
-                    {line.selectedAddons.map((group) => (
-                      <p key={group.groupId} className="text-[11px] text-[#D1D5DB] mt-1">
-                        <span className="text-[#F5B731]">{group.groupName}:</span>{' '}
-                        {group.options.map((option) => option.name).join(', ')}
-                      </p>
-                    ))}
-                    <p className="text-[11px] text-[#9CA3AF] font-mono tabular-nums mt-0.5">
-                      {formatCurrencyBRL(line.unitPrice)} cada · Total{' '}
-                      <span className="text-[#F5B731] font-semibold">
-                        {formatCurrencyBRL(line.lineTotal)}
-                      </span>
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateItemQuantity(line.kind, line.id, -1, {
-                          conversionSource: line.conversionSource,
-                          packagingConversionId: line.packagingConversionId,
-                          unitLabel: line.unitLabel,
-                        })
-                      }
-                      aria-label={`Remover 1 ${line.name}`}
-                      className="w-8 h-8 rounded-lg bg-[#181C24] border border-[#232834] flex items-center justify-center text-[#F3F4F6] hover:border-[#F5B731]/50 cursor-pointer transition-colors"
-                    >
-                      <Minus className="w-3.5 h-3.5" />
-                    </button>
-                    <span className="w-6 text-center text-xs font-mono font-bold tabular-nums text-[#F3F4F6]">
-                      {line.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateItemQuantity(line.kind, line.id, 1, {
-                          conversionSource: line.conversionSource,
-                          packagingConversionId: line.packagingConversionId,
-                          unitLabel: line.unitLabel,
-                        })
-                      }
-                      aria-label={`Adicionar 1 ${line.name}`}
-                      className="w-8 h-8 rounded-lg bg-[#181C24] border border-[#232834] flex items-center justify-center text-[#F3F4F6] hover:border-[#F5B731]/50 cursor-pointer transition-colors"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        removeItem(
-                          line.kind,
-                          line.id,
-                          line.conversionSource,
-                          line.packagingConversionId,
-                        )
-                      }
-                      aria-label={`Excluir ${line.name} do carrinho`}
-                      className="w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-[#F87171] flex items-center justify-center cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-
-                <input
-                  type="text"
-                  maxLength={200}
-                  value={line.note}
-                  onChange={(e) =>
-                    updateItemNote(
-                      line.kind,
-                      line.id,
-                      e.target.value,
-                      line.conversionSource,
-                      line.packagingConversionId,
-                    )
-                  }
-                  placeholder={
-                    isAdega
-                      ? 'Observação do item (ex: bem gelada, entregar na portaria)'
-                      : 'Observação do item (ex: sem cebola, bem passado)'
-                  }
-                  aria-label={`Observação para ${line.name}`}
-                  className="w-full min-h-[34px] px-2.5 rounded-lg bg-[#12151C] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-xs text-[#F3F4F6] placeholder:text-[#6B7280]"
-                />
-              </div>
-            ))}
-          </div>
-
-          {/* Fulfillment selector */}
-          <div className="space-y-2">
-            <span className="block text-xs font-medium text-[#D1D5DB]">
-              Como deseja receber?
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              {store.acceptsDelivery && (
-                <button
-                  type="button"
-                  onClick={() => setFulfillmentType('delivery')}
-                  className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                    fulfillmentType === 'delivery'
-                      ? 'bg-[#F5B731] border-[#F5B731] text-[#0B0D11]'
-                      : 'bg-[#0B0D11] border-[#232834] text-[#D1D5DB] hover:border-[#374151]'
-                  }`}
-                >
-                  {coverageResolution &&
-                  fulfillmentType === 'delivery' &&
-                  (deliveryNeighborhood.trim() || deliveryAddress.trim() || !usesRegionalPricing)
-                    ? cartSummary.deliveryFee <= 0
-                      ? 'Entrega (Grátis)'
-                      : `Entrega (${formatCurrencyBRL(cartSummary.deliveryFee)})`
-                    : usesRegionalPricing
-                      ? 'Entrega (por bairro)'
-                      : `Entrega (${store.deliveryFee <= 0 ? 'Grátis' : formatCurrencyBRL(store.deliveryFee)})`}
-                </button>
-              )}
-              {store.acceptsPickup && (
-                <button
-                  type="button"
-                  onClick={() => setFulfillmentType('pickup')}
-                  className={`min-h-[42px] px-3 rounded-xl border text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
-                    fulfillmentType === 'pickup'
-                      ? 'bg-[#F5B731] border-[#F5B731] text-[#0B0D11]'
-                      : 'bg-[#0B0D11] border-[#232834] text-[#D1D5DB] hover:border-[#374151]'
-                  }`}
-                >
-                  Retirada no balcão
-                </button>
-              )}
-            </div>
-
-            {fulfillmentType === 'delivery' &&
-              usesRegionalPricing &&
-              servedNeighborhoodOptions.length > 0 && (
-                <div className="pt-1 space-y-1.5">
-                  <label
-                    htmlFor="cart-neighborhood-select"
-                    className="block text-[11px] font-medium text-[#9CA3AF]"
-                  >
-                    Simular taxa por bairro (opcional aqui)
-                  </label>
-                  <select
-                    id="cart-neighborhood-select"
-                    value={
-                      coverageResolution?.matchedRegion && coverageResolution.matchedNeighborhood
-                        ? `${coverageResolution.matchedRegion.id}::${coverageResolution.matchedNeighborhood}`
-                        : ''
-                    }
-                    onChange={(e) => handleSelectServedNeighborhood(e.target.value)}
-                    className="w-full min-h-[38px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-xs text-[#F3F4F6]"
-                  >
-                    <option value="">Selecione seu bairro para calcular a taxa...</option>
-                    {servedNeighborhoodOptions.map((opt) => (
-                      <option
-                        key={`${opt.regionId}::${opt.neighborhood}`}
-                        value={`${opt.regionId}::${opt.neighborhood}`}
-                      >
-                        {opt.neighborhood} ({opt.city}) —{' '}
-                        {opt.deliveryFee <= 0 ? 'Grátis' : formatCurrencyBRL(opt.deliveryFee)}
-                        {opt.isAvailableNow ? '' : ` · ${opt.unavailableReason}`}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-            {fulfillmentType === 'delivery' &&
-              coverageResolution &&
-              coverageResolution.freeDeliveryApplied && (
-                <div className="px-3 py-2 rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/30 text-[11px] font-semibold text-[#4ADE80]">
-                  Entrega grátis aplicada neste pedido!
-                </div>
-              )}
-
-            {fulfillmentType === 'delivery' &&
-              coverageResolution &&
-              !coverageResolution.freeDeliveryApplied &&
-              coverageResolution.missingForFreeDelivery > 0 && (
-                <div className="px-3 py-2 rounded-xl bg-[#F5B731]/10 border border-[#F5B731]/30 text-[11px] text-[#FCD34D] font-mono tabular-nums">
-                  Faltam {formatCurrencyBRL(coverageResolution.missingForFreeDelivery)} em itens para ganhar entrega grátis!
-                </div>
-              )}
-
-            {fulfillmentType === 'delivery' &&
-              coverageResolution &&
-              !coverageResolution.available &&
-              coverageResolution.reasonCode !== 'missing_neighborhood' && (
-                <div className="p-2.5 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-[11px] text-[#FCA5A5] space-y-1.5">
-                  <p>{coverageResolution.message}</p>
-                  {store.acceptsPickup && (
-                    <button
-                      type="button"
-                      onClick={() => setFulfillmentType('pickup')}
-                      className="text-[11px] font-bold text-[#F5B731] hover:underline cursor-pointer"
-                    >
-                      Trocar para Retirada no balcão
-                    </button>
-                  )}
-                </div>
-              )}
-          </div>
-
-          {/* Totals */}
-          <div className="p-3.5 rounded-xl bg-[#0B0D11] border border-[#232834] space-y-1.5 text-xs">
-            <div className="flex justify-between text-[#9CA3AF]">
-              <span>Subtotal dos itens</span>
-              <span className="font-mono tabular-nums text-[#F3F4F6]">
-                {formatCurrencyBRL(cartSummary.subtotal)}
-              </span>
-            </div>
-            <div className="flex justify-between items-start gap-2 text-[#9CA3AF]">
-              <span>
-                {fulfillmentType === 'delivery' ? 'Taxa de entrega' : 'Retirada'}
-                {fulfillmentType === 'delivery' &&
-                  coverageResolution?.matchedRegion?.name && (
-                    <span className="block text-[10px] text-[#9CA3AF]">
-                      {coverageResolution.matchedNeighborhood || coverageResolution.matchedRegion.name}
-                      {coverageResolution.estimatedTime
-                        ? ` · ${coverageResolution.estimatedTime}`
-                        : ''}
-                    </span>
-                  )}
-              </span>
-              <span className="font-mono tabular-nums text-[#F3F4F6] shrink-0">
-                {fulfillmentType === 'pickup'
-                  ? 'Grátis'
-                  : usesRegionalPricing &&
-                      !coverageResolution?.matchedRegion &&
-                      coverageResolution?.reasonCode === 'missing_neighborhood'
-                    ? 'A calcular'
-                    : cartSummary.deliveryFee <= 0
-                      ? 'Grátis'
-                      : formatCurrencyBRL(cartSummary.deliveryFee)}
-              </span>
-            </div>
-            <div className="flex justify-between text-sm font-bold text-[#F3F4F6] pt-1.5 border-t border-[#232834]">
-              <span>Total</span>
-              <span className="text-[#F5B731] font-mono tabular-nums">
-                {formatCurrencyBRL(cartSummary.totalAmount)}
-              </span>
-            </div>
-          </div>
-
-          {cartSummary.belowMinimum && (
-            <div className="p-3 rounded-xl bg-[#F5B731]/10 border border-[#F5B731]/30 space-y-1.5">
-              <p className="text-xs text-[#F5B731] font-mono tabular-nums">
-                Faltam {formatCurrencyBRL(cartSummary.missingForMinimum)} para atingir o pedido mínimo de{' '}
-                {formatCurrencyBRL(cartSummary.minimumOrderAmount)}.
-              </p>
-              <div className="h-1.5 rounded-full bg-[#0B0D11] overflow-hidden">
-                <div
-                  className="h-full bg-[#F5B731] rounded-full transition-all duration-200"
-                  style={{ width: `${minimumProgressPct}%` }}
-                />
-              </div>
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={isClosed || cartSummary.belowMinimum || (isAdega && cartSummary.hasStockIssues)}
-            onClick={() => {
-              const proceed = () => {
-                setCheckoutError(null);
-                setCheckoutStep('details');
-              };
-              if (isAdega && !ageConfirmed) {
-                runWithAgeGate(proceed);
-                return;
-              }
-              proceed();
-            }}
-            className="w-full min-h-[46px] px-4 rounded-xl bg-[#F5B731] hover:bg-[#FCD34D] text-[#0B0D11] text-sm font-bold cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isClosed
-              ? 'Loja fechada no momento'
-              : isAdega && cartSummary.hasStockIssues
-                ? 'Ajuste o estoque dos itens para continuar'
-                : 'Continuar para entrega e pagamento'}
-          </button>
-        </>
-      ) : checkoutStep === 'details' ? (
-        <form onSubmit={handleAdvanceToReview} className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setCheckoutError(null);
-                setCheckoutStep('cart');
-              }}
-              className="text-xs text-[#F5B731] hover:underline inline-flex items-center gap-1 cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              Voltar para sacola
-            </button>
-
-            {hasSavedProfile && (
-              <button
-                type="button"
-                onClick={clearSavedCustomerProfile}
-                className="text-[11px] text-[#9CA3AF] hover:text-[#F3F4F6] underline cursor-pointer"
-              >
-                Limpar dados salvos
-              </button>
-            )}
-          </div>
-
-          <div>
-            <label
-              htmlFor="ck-name"
-              className="block text-xs font-medium text-[#D1D5DB] mb-1"
-            >
-              Seu nome *
-            </label>
-            <input
-              id="ck-name"
-              type="text"
-              required
-              maxLength={80}
-              value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              placeholder="Ex: João Silva"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="ck-phone"
-              className="block text-xs font-medium text-[#D1D5DB] mb-1"
-            >
-              WhatsApp / Telefone *
-            </label>
-            <input
-              id="ck-phone"
-              type="tel"
-              required
-              maxLength={24}
-              value={customerPhone}
-              onChange={(e) => setCustomerPhone(e.target.value)}
-              placeholder="(11) 99999-9999"
-              className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6] font-mono"
-            />
-          </div>
-
-          {fulfillmentType === 'delivery' && (
-            <>
-              {usesRegionalPricing && servedNeighborhoodOptions.length > 0 && (
-                <div>
-                  <label
-                    htmlFor="ck-neighborhood-select"
-                    className="block text-xs font-medium text-[#D1D5DB] mb-1"
-                  >
-                    Selecione o bairro atendido *
-                  </label>
-                  <select
-                    id="ck-neighborhood-select"
-                    value={
-                      coverageResolution?.matchedRegion && coverageResolution.matchedNeighborhood
-                        ? `${coverageResolution.matchedRegion.id}::${coverageResolution.matchedNeighborhood}`
-                        : deliveryNeighborhood.trim()
-                          ? '__other__'
-                          : ''
-                    }
-                    onChange={(e) => handleSelectServedNeighborhood(e.target.value)}
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-                  >
-                    <option value="">Escolha seu bairro...</option>
-                    {servedNeighborhoodOptions.map((opt) => (
-                      <option
-                        key={`${opt.regionId}::${opt.neighborhood}`}
-                        value={`${opt.regionId}::${opt.neighborhood}`}
-                      >
-                        {opt.neighborhood} ({opt.city}) —{' '}
-                        {opt.deliveryFee <= 0 ? 'Grátis' : formatCurrencyBRL(opt.deliveryFee)}
-                        {opt.isAvailableNow ? '' : ` · ${opt.unavailableReason}`}
-                      </option>
-                    ))}
-                    <option value="__other__">Outro bairro (digitar manualmente)</option>
-                  </select>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label
-                    htmlFor="ck-neighborhood"
-                    className="block text-xs font-medium text-[#D1D5DB] mb-1"
-                  >
-                    Bairro {usesRegionalPricing ? '*' : '(opcional)'}
-                  </label>
-                  <input
-                    id="ck-neighborhood"
-                    type="text"
-                    required={usesRegionalPricing}
-                    maxLength={100}
-                    value={deliveryNeighborhood}
-                    onChange={(e) => {
-                      setDeliveryNeighborhood(e.target.value);
-                      setDeliveryRegionId('');
-                    }}
-                    placeholder="Ex: Centro, Cidade Nova"
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="ck-city"
-                    className="block text-xs font-medium text-[#D1D5DB] mb-1"
-                  >
-                    Cidade / Município (opcional)
-                  </label>
-                  <input
-                    id="ck-city"
-                    type="text"
-                    maxLength={100}
-                    value={deliveryCity}
-                    onChange={(e) => {
-                      setDeliveryCity(e.target.value);
-                      setDeliveryRegionId('');
-                    }}
-                    placeholder="Ex: Manaus"
-                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-                  />
-                </div>
-              </div>
-
-              {coverageResolution && !coverageResolution.available && (
-                <div
-                  role="alert"
-                  className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5] space-y-1.5"
-                >
-                  <p>{coverageResolution.message}</p>
-                  {store.acceptsPickup && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCheckoutError(null);
-                        setFulfillmentType('pickup');
-                      }}
-                      className="text-xs font-bold text-[#F5B731] hover:underline cursor-pointer"
-                    >
-                      Trocar para Retirada no balcão
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {coverageResolution &&
-                coverageResolution.available &&
-                (coverageResolution.matchedRegion || usesRegionalPricing) && (
-                  <div className="p-3 rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/25 text-xs text-[#E5E7EB] space-y-0.5">
-                    <p className="font-semibold text-[#4ADE80]">
-                      {coverageResolution.matchedRegion
-                        ? `Área atendida: ${coverageResolution.matchedRegion.name} (${coverageResolution.matchedCity || coverageResolution.matchedRegion.city})`
-                        : coverageResolution.message}
-                    </p>
-                    <p className="text-[11px] text-[#D1D5DB] font-mono tabular-nums">
-                      Taxa:{' '}
-                      {coverageResolution.appliedDeliveryFee <= 0
-                        ? 'Grátis'
-                        : formatCurrencyBRL(coverageResolution.appliedDeliveryFee)}{' '}
-                      · {formatDeliveryFeeRuleLabel(coverageResolution.feeRule, coverageResolution.freeDeliveryApplied)}
-                      {coverageResolution.estimatedTime
-                        ? ` · Previsão: ${coverageResolution.estimatedTime}`
-                        : ''}
-                    </p>
-                  </div>
-                )}
-
-              <div>
-                <label
-                  htmlFor="ck-address"
-                  className="block text-xs font-medium text-[#D1D5DB] mb-1"
-                >
-                  Endereço completo para entrega *
-                </label>
-                <input
-                  id="ck-address"
-                  type="text"
-                  required
-                  maxLength={200}
-                  value={deliveryAddress}
-                  onChange={(e) => setDeliveryAddress(e.target.value)}
-                  placeholder="Rua, número, bairro"
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="ck-reference"
-                  className="block text-xs font-medium text-[#D1D5DB] mb-1"
-                >
-                  Complemento / ponto de referência (opcional)
-                </label>
-                <input
-                  id="ck-reference"
-                  type="text"
-                  maxLength={140}
-                  value={deliveryReference}
-                  onChange={(e) => setDeliveryReference(e.target.value)}
-                  placeholder="Apto, casa dos fundos, próximo a..."
-                  className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-                />
-              </div>
-            </>
-          )}
-
-          <div>
-            <span className="block text-xs font-medium text-[#D1D5DB] mb-1.5">
-              Forma de pagamento *
-            </span>
-            <div className="grid grid-cols-3 gap-2">
-              {([
-                { id: 'Pix', icon: QrCode },
-                { id: 'Dinheiro', icon: Banknote },
-                { id: 'Cartão', icon: CreditCard },
-              ] as const).map(({ id: pm, icon: PayIcon }) => (
-                <button
-                  key={pm}
-                  type="button"
-                  onClick={() => setPaymentMethod(pm)}
-                  className={`min-h-[44px] px-2 rounded-xl border text-xs font-semibold cursor-pointer transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap ${
-                    paymentMethod === pm
-                      ? 'bg-[#F5B731] border-[#F5B731] text-[#0B0D11]'
-                      : 'bg-[#0B0D11] border-[#232834] text-[#D1D5DB] hover:border-[#374151]'
-                  }`}
-                >
-                  <PayIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{pm}</span>
-                </button>
-              ))}
-            </div>
-            {paymentMethod === 'Pix' && store.pixKey.trim().length > 0 && (
-              <p className="text-[11px] text-[#9CA3AF] mt-1.5">
-                Após enviar o pedido, você poderá copiar a chave Pix ou pagar na entrega/retirada.
-              </p>
-            )}
-          </div>
-
-          {paymentMethod === 'Dinheiro' && (
-            <div className="space-y-1">
-              <label
-                htmlFor="ck-change"
-                className="block text-xs font-medium text-[#D1D5DB]"
-              >
-                Troco para quanto? (deixe vazio se não precisar)
-              </label>
-              <input
-                id="ck-change"
-                type="number"
-                min="0"
-                step="0.01"
-                inputMode="decimal"
-                value={changeForInput}
-                onChange={(e) => setChangeForInput(e.target.value)}
-                placeholder={`Ex: ${Math.ceil(cartSummary.totalAmount / 10) * 10}`}
-                className="w-full min-h-[44px] px-3 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6] font-mono tabular-nums"
-              />
-              {cashChangeReturn !== null && (
-                <p className="text-[11px] text-[#22C55E] font-mono tabular-nums">
-                  Troco a levar: {formatCurrencyBRL(cashChangeReturn)}
-                </p>
-              )}
-            </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="ck-note"
-              className="block text-xs font-medium text-[#D1D5DB] mb-1"
-            >
-              Observação geral do pedido (opcional)
-            </label>
-            <textarea
-              id="ck-note"
-              rows={2}
-              maxLength={240}
-              value={customerNote}
-              onChange={(e) => setCustomerNote(e.target.value)}
-              placeholder={
-                isAdega
-                  ? 'Algum recado extra para a separação ou entrega?'
-                  : 'Algum recado extra para a cozinha ou entrega?'
-              }
-              className="w-full px-3 py-2 rounded-xl bg-[#0B0D11] border border-[#232834] focus:border-[#F5B731] focus:outline-none text-sm text-[#F3F4F6]"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={isClosed}
-            className="w-full min-h-[46px] px-4 rounded-xl bg-[#F5B731] hover:bg-[#FCD34D] text-[#0B0D11] text-sm font-bold cursor-pointer transition-colors disabled:opacity-50"
-          >
-            Revisar pedido
-          </button>
-        </form>
-      ) : (
-        /* Final Confirmation Step */
-        <div className="space-y-4">
-          <button
-            type="button"
-            onClick={() => {
-              setCheckoutError(null);
-              setCheckoutStep('details');
-            }}
-            className="text-xs text-[#F5B731] hover:underline inline-flex items-center gap-1 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            Alterar dados
-          </button>
-
-          <div className="p-3.5 rounded-xl bg-[#0B0D11] border border-[#232834] space-y-2.5 text-xs">
-            <div>
-              <p className="text-[#9CA3AF]">Cliente</p>
-              <p className="font-semibold text-[#F3F4F6]">
-                {customerName.trim()} · {customerPhone.trim()}
-              </p>
-            </div>
-
-            <div>
-              <p className="text-[#9CA3AF]">Recebimento</p>
-              <p className="font-semibold text-[#F3F4F6]">
-                {fulfillmentType === 'delivery'
-                  ? `Entrega: ${deliveryAddress.trim()}${
-                      deliveryReference.trim()
-                        ? ` (${deliveryReference.trim()})`
-                        : ''
-                    }`
-                  : `Retirada no balcão${store.address ? ` · ${store.address}` : ''}`}
-              </p>
-              {fulfillmentType === 'delivery' &&
-                (coverageResolution?.matchedNeighborhood ||
-                  deliveryNeighborhood.trim() ||
-                  coverageResolution?.matchedRegion) && (
-                  <p className="text-[11px] text-[#9CA3AF] mt-0.5">
-                    Bairro:{' '}
-                    {coverageResolution?.matchedNeighborhood ||
-                      deliveryNeighborhood.trim() ||
-                      coverageResolution?.matchedRegion?.name}
-                    {(coverageResolution?.matchedCity || deliveryCity.trim())
-                      ? ` · ${coverageResolution?.matchedCity || deliveryCity.trim()}`
-                      : ''}
-                    {coverageResolution?.estimatedTime
-                      ? ` · Previsão ${coverageResolution.estimatedTime}`
-                      : ''}
-                  </p>
-                )}
-            </div>
-
-            <div>
-              <p className="text-[#9CA3AF]">Pagamento</p>
-              <p className="font-semibold text-[#F3F4F6]">
-                {paymentMethod}
-                {paymentMethod === 'Dinheiro' && parsedChangeFor
-                  ? ` · Troco para ${formatCurrencyBRL(parsedChangeFor)}`
-                  : ''}
-              </p>
-            </div>
-
-            <div className="border-t border-[#232834] pt-2 space-y-1">
-              <p className="text-[#9CA3AF] font-medium">Itens</p>
-              {cartSummary.lines.map((line) => (
-                <div
-                  key={line.lineKey}
-                  className="flex justify-between gap-2 text-[#F3F4F6]"
-                >
-                  <span className="truncate">
-                    {line.quantity}x {line.name}
-                    {line.kind === 'product' &&
-                    (line.conversionFactor > 1 ||
-                      (isAdega && line.unitLabel && line.unitLabel !== 'unidade'))
-                      ? ` (${line.unitLabel})`
-                      : ''}
-                    {line.note ? ` (${line.note})` : ''}
-                  </span>
-                  <span className="font-mono tabular-nums shrink-0">
-                    {formatCurrencyBRL(line.lineTotal)}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="border-t border-[#232834] pt-2 space-y-1">
-              <div className="flex justify-between text-[#9CA3AF]">
-                <span>Subtotal</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyBRL(cartSummary.subtotal)}
-                </span>
-              </div>
-              <div className="flex justify-between items-start gap-2 text-[#9CA3AF]">
-                <span>
-                  Entrega
-                  {fulfillmentType === 'delivery' && coverageResolution && (
-                    <span className="block text-[10px] text-[#9CA3AF]">
-                      {formatDeliveryFeeRuleLabel(
-                        coverageResolution.feeRule,
-                        coverageResolution.freeDeliveryApplied,
-                      )}
-                    </span>
-                  )}
-                </span>
-                <span className="font-mono tabular-nums shrink-0">
-                  {cartSummary.deliveryFee <= 0
-                    ? 'Grátis'
-                    : formatCurrencyBRL(cartSummary.deliveryFee)}
-                </span>
-              </div>
-              <div className="flex justify-between text-sm font-bold text-[#F5B731] pt-1">
-                <span>Total a pagar</span>
-                <span className="font-mono tabular-nums">
-                  {formatCurrencyBRL(cartSummary.totalAmount)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={submitting || isClosed}
-            onClick={() => void handleConfirmOrder()}
-            className="w-full min-h-[48px] px-4 rounded-xl bg-[#22C55E] hover:bg-[#16A34A] text-[#0B0D11] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
-          >
-            <CheckCircle2 className="w-4 h-4" />
-            {submitting ? 'Enviando pedido...' : 'Confirmar Pedido'}
-          </button>
-        </div>
-      )}
-    </div>
+    <PublicMenuCartFlow
+      tokens={tokens}
+      store={store}
+      isAdega={isAdega}
+      isClosed={isClosed}
+      ageConfirmed={ageConfirmed}
+      products={products}
+      combos={combos}
+      cartSummary={cartSummary}
+      fulfillmentType={fulfillmentType}
+      setFulfillmentType={setFulfillmentType}
+      usesRegionalPricing={usesRegionalPricing}
+      servedNeighborhoodOptions={servedNeighborhoodOptions}
+      coverageResolution={coverageResolution}
+      onSelectServedNeighborhood={handleSelectServedNeighborhood}
+      checkoutStep={checkoutStep}
+      setCheckoutStep={setCheckoutStep}
+      checkoutError={checkoutError}
+      setCheckoutError={setCheckoutError}
+      checkoutFieldError={checkoutFieldError}
+      submitting={submitting}
+      hasSavedProfile={hasSavedProfile}
+      onClearSavedProfile={clearSavedCustomerProfile}
+      customerName={customerName}
+      setCustomerName={(v) => {
+        setCustomerName(v);
+        if (checkoutFieldError === 'customerName') setCheckoutFieldError(null);
+      }}
+      customerPhone={customerPhone}
+      onChangePhone={handleChangePhone}
+      deliveryNeighborhood={deliveryNeighborhood}
+      onChangeNeighborhood={handleChangeNeighborhood}
+      deliveryCity={deliveryCity}
+      onChangeCity={handleChangeCity}
+      deliveryStreet={deliveryStreet}
+      setDeliveryStreet={(v) => {
+        setDeliveryStreet(v);
+        if (checkoutFieldError === 'deliveryStreet') setCheckoutFieldError(null);
+      }}
+      deliveryNumber={deliveryNumber}
+      setDeliveryNumber={(v) => {
+        setDeliveryNumber(v);
+        if (checkoutFieldError === 'deliveryNumber') setCheckoutFieldError(null);
+      }}
+      hasNoNumber={hasNoNumber}
+      onToggleHasNoNumber={handleToggleHasNoNumber}
+      deliveryComplement={deliveryComplement}
+      setDeliveryComplement={setDeliveryComplement}
+      deliveryReference={deliveryReference}
+      setDeliveryReference={setDeliveryReference}
+      paymentMethod={paymentMethod}
+      setPaymentMethod={setPaymentMethod}
+      changeForInput={changeForInput}
+      setChangeForInput={setChangeForInput}
+      parsedChangeFor={parsedChangeFor}
+      cashChangeReturn={cashChangeReturn}
+      customerNote={customerNote}
+      setCustomerNote={setCustomerNote}
+      onUpdateItemQty={updateItemQuantity}
+      onUpdateItemNote={updateItemNote}
+      onRemoveItem={removeItem}
+      onRequestAgeGate={runWithAgeGate}
+      onAdvanceFromCustomer={handleAdvanceFromCustomer}
+      onConfirmOrder={() => void handleConfirmOrder()}
+      brokenImages={brokenImages}
+      onMarkImageBroken={markImageBroken}
+    />
   );
 
   return (
     <div
       data-store-segment={storeSegment}
-      className="min-h-screen w-full overflow-x-clip bg-[#0A0C10] text-[#F3F4F6] pb-28 lg:pb-14"
+      data-menu-theme={theme}
+      className={`min-h-screen w-full overflow-x-clip ${tokens.pageShell} pb-28 lg:pb-14 transition-colors duration-200`}
     >
-      {/* Dark Premium Multi-Tenant Storefront Header */}
-      <header className="relative overflow-hidden bg-[#0E1117]">
-        {hasUsableImage(store.bannerUrl) ? (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-0">
-            <img
-              src={store.bannerUrl}
-              alt=""
-              referrerPolicy="no-referrer"
-              onError={() => markImageBroken(store.bannerUrl)}
-              className="w-full h-full object-cover object-center opacity-50"
-            />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#0A0C10]/45 via-[#0A0C10]/82 to-[#0A0C10]" />
-          </div>
-        ) : (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(245,185,0,0.14),transparent_60%),linear-gradient(180deg,rgba(20,23,31,0.92)_0%,rgba(10,12,16,1)_100%)]"
-          />
-        )}
+      {/* 1. Compact Header + 2. Share/Info Pills + 3. 3-Col Horizontal Info Strip (Matches Reference 1) */}
+      <header className={`${tokens.headerShell}`}>
+        <div className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-3.5 pb-2.5 sm:pt-5 sm:pb-3 space-y-2.5">
+          {/* Sequence 1: Logo + Name + Open Status + Tagline + Top-right Menu */}
+          <div className="flex items-start gap-3">
+            <div
+              className={`w-14 h-14 sm:w-[66px] sm:h-[66px] rounded-full overflow-hidden border-[2.5px] border-[#F5B900] flex items-center justify-center font-display font-extrabold text-xl sm:text-2xl shrink-0 ${
+                isDark
+                  ? 'bg-[#0D1017] text-[#F5B900] shadow-[0_6px_18px_rgba(0,0,0,0.45)]'
+                  : 'bg-[#FFFDF5] text-[#111827] shadow-[0_6px_16px_rgba(17,24,39,0.1)]'
+              }`}
+            >
+              {hasUsableImage(store.logoUrl) ? (
+                <img
+                  src={store.logoUrl}
+                  alt={`Logo de ${store.storeName}`}
+                  referrerPolicy="no-referrer"
+                  onError={() => markImageBroken(store.logoUrl)}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <span aria-hidden="true">{getStoreMonogram(store.storeName)}</span>
+              )}
+            </div>
 
-        <div className="relative max-w-6xl mx-auto px-3.5 sm:px-6 pt-4 pb-3 sm:pt-6 sm:pb-4 space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            {/* Store Logo + Name + Open Status + Custom Tagline */}
-            <div className="flex items-center gap-3 sm:gap-4 min-w-0">
-              <div className="w-16 h-16 sm:w-[74px] sm:h-[74px] rounded-full overflow-hidden bg-gradient-to-br from-[#F5B900]/25 via-[#181C24] to-[#0A0C10] border-2 border-[#F5B900]/75 flex items-center justify-center text-[#F5B900] font-display font-extrabold text-2xl shadow-[0_8px_24px_rgba(0,0,0,0.5)] shrink-0">
-                {hasUsableImage(store.logoUrl) ? (
-                  <img
-                    src={store.logoUrl}
-                    alt={`Logo de ${store.storeName}`}
-                    referrerPolicy="no-referrer"
-                    onError={() => markImageBroken(store.logoUrl)}
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <span aria-hidden="true">{getStoreMonogram(store.storeName)}</span>
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                  <h1 className="font-display text-xl sm:text-2xl lg:text-[28px] font-extrabold tracking-tight text-white truncate">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <h1 className={`font-display text-lg sm:text-2xl font-extrabold tracking-tight ${tokens.textPrimary} truncate leading-tight`}>
                     {store.storeName}
                   </h1>
-                  <span
-                    className={`inline-flex items-center gap-1.5 text-xs font-semibold shrink-0 ${
-                      isClosed ? 'text-[#F87171]' : 'text-[#22C55E]'
-                    }`}
-                  >
-                    {isClosed ? (
-                      <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span>
+
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isClosed ? 'bg-[#EF4444]' : 'bg-[#22C55E]'
+                      }`}
+                    />
+                    <span
+                      className={`text-xs font-semibold ${
+                        isClosed
+                          ? isDark
+                            ? 'text-[#F87171]'
+                            : 'text-[#B91C1C]'
+                          : isDark
+                            ? 'text-[#4ADE80]'
+                            : 'text-[#15803D]'
+                      }`}
+                    >
                       {isClosed ? 'Fechado no momento' : 'Aberto para pedidos'}
                     </span>
-                  </span>
+                  </div>
                 </div>
 
-                {store.description && (
-                  <p className="text-xs sm:text-sm text-[#D1D5DB] line-clamp-2 max-w-2xl leading-snug">
-                    {store.description}
-                  </p>
-                )}
+                {/* Compact Right Utility Controls: Theme Toggle + Search Trigger + Hamburger Menu */}
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    data-testid="menu-theme-toggle"
+                    onClick={toggleTheme}
+                    aria-pressed={theme === 'light'}
+                    aria-label={isDark ? 'Mudar para modo claro' : 'Mudar para modo escuro'}
+                    title={isDark ? 'Mudar para modo claro' : 'Mudar para modo escuro'}
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      isDark
+                        ? 'text-[#F5B900] hover:bg-[#1A1E28]'
+                        : 'text-[#8A5D00] hover:bg-[#ECEEF4]'
+                    }`}
+                  >
+                    {isDark ? (
+                      <Sun className="w-[17px] h-[17px]" aria-hidden="true" />
+                    ) : (
+                      <Moon className="w-[17px] h-[17px]" aria-hidden="true" />
+                    )}
+                    <span className="sr-only">{isDark ? 'Modo claro' : 'Modo escuro'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSearchExpanded((v) => !v)}
+                    aria-expanded={searchExpanded}
+                    aria-label="Buscar no cardápio"
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      searchExpanded || searchTerm.length > 0
+                        ? 'bg-[#F5B900] text-[#111827]'
+                        : isDark
+                          ? 'text-[#D1D5DB] hover:bg-[#1A1E28]'
+                          : 'text-[#374151] hover:bg-[#ECEEF4]'
+                    }`}
+                  >
+                    <Search className="w-[17px] h-[17px]" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="menu-store-drawer-btn"
+                    onClick={() => setStoreMenuOpen(true)}
+                    aria-label="Abrir menu da loja"
+                    className={`w-8 h-8 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
+                      isDark
+                        ? 'text-white hover:bg-[#1A1E28]'
+                        : 'text-[#111827] hover:bg-[#ECEEF4]'
+                    }`}
+                  >
+                    <Menu className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {/* Header Actions: Share + WhatsApp + PWA Install */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleShareStore()}
-                aria-label="Compartilhar link do cardápio"
-                className="min-h-[38px] px-4 rounded-full border border-[#2C3344] hover:border-[#F5B900]/60 bg-[#161922]/95 text-xs font-semibold text-[#F3F4F6] inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              >
-                {shareCopied ? (
-                  <>
-                    <Check className="w-3.5 h-3.5 text-[#22C55E]" aria-hidden="true" />
-                    <span className="text-[#22C55E]">Link copiado</span>
-                  </>
-                ) : (
-                  <>
-                    <Share2 className="w-3.5 h-3.5 text-[#F5B900]" aria-hidden="true" />
-                    <span>Compartilhar</span>
-                  </>
-                )}
-              </button>
-
-              {whatsappStoreUrl && (
-                <a
-                  href={whatsappStoreUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Falar no WhatsApp da loja"
-                  className="min-h-[38px] px-4 rounded-full border border-[#22C55E]/70 hover:border-[#22C55E] bg-[#0E2417]/95 hover:bg-[#13311F] text-xs font-semibold text-white inline-flex items-center gap-2 shrink-0 transition-colors whitespace-nowrap"
-                >
-                  <MessageCircle className="w-4 h-4 text-[#22C55E]" aria-hidden="true" />
-                  <span>Falar no WhatsApp</span>
-                </a>
+              {store.description && (
+                <p className={`text-[11px] sm:text-xs ${tokens.textMuted} line-clamp-2 leading-snug`}>
+                  {store.description}
+                </p>
               )}
-
-              <PWAInstallButton
-                appName="MGW Cardápio Digital"
-                installLabel="Instalar cardápio"
-                tone="dark"
-                showManualFallback
-              />
             </div>
           </div>
 
-          {/* Compact store information: hours, address and contact */}
-          {infoStripCount > 0 && (
-            <div className="mt-2.5 border-y border-[#242936]/75 py-2 grid grid-cols-3 gap-2 text-[10px] sm:text-xs text-[#D1D5DB]">
-              {store.openingHours && (
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <Clock className="w-3.5 h-3.5 text-[#F5B900] shrink-0 mt-px" aria-hidden="true" />
-                  <span className="leading-[1.25] min-w-0 break-words">{store.openingHours}</span>
-                </div>
+          {/* Sequence 2: Two Horizontal Pill Buttons (Compartilhar + Informações) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => void handleShareStore()}
+              aria-label="Compartilhar link do cardápio"
+              className={`min-h-[38px] px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${tokens.secondaryPillBtn}`}
+            >
+              {shareCopied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-[#22C55E]" aria-hidden="true" />
+                  <span className={tokens.successText}>Link copiado</span>
+                </>
+              ) : (
+                <>
+                  <Share2 className="w-3.5 h-3.5 text-[#F5B900]" aria-hidden="true" />
+                  <span>Compartilhar</span>
+                </>
               )}
-              {store.address && (
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <MapPin className="w-3.5 h-3.5 text-[#F5B900] shrink-0 mt-px" aria-hidden="true" />
-                  <span className="leading-[1.25] min-w-0 break-words">{store.address}</span>
-                </div>
-              )}
-              {store.phoneWhatsapp && (
-                <div className="flex items-start gap-1.5 min-w-0">
-                  <Phone className="w-3.5 h-3.5 text-[#F5B900] shrink-0 mt-px" aria-hidden="true" />
-                  <span className="leading-[1.25] min-w-0 break-all font-mono tabular-nums">{store.phoneWhatsapp}</span>
-                </div>
-              )}
-            </div>
-          )}
+            </button>
 
-          {/* Compact delivery and pickup conditions */}
-          <div className="py-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[10px] sm:text-xs font-semibold text-white">
-            {store.acceptsDelivery && (
-              <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                <Truck className="w-3.5 h-3.5 text-[#F5B900] shrink-0" aria-hidden="true" />
-                <span className="font-mono tabular-nums">
-                  {!store.acceptsDelivery
-                    ? 'Somente retirada'
-                    : usesRegionalPricing
-                      ? (() => {
-                          const activeList = deliveryRegions.filter(
-                            (r) => r.status === 'active' && !r.isTemporarilySuspended,
-                          );
-                          const sample = activeList.length > 0 ? activeList : deliveryRegions;
-                          const fees = sample.map((r) => r.deliveryFee);
-                          const minFee = Math.min(...fees);
-                          const maxFee = Math.max(...fees);
-                          return minFee === maxFee
-                            ? minFee <= 0
-                              ? 'Entrega grátis'
-                              : `Entrega ${formatCurrencyBRL(minFee)}`
-                            : `Entrega ${formatCurrencyBRL(minFee)} a ${formatCurrencyBRL(maxFee)} por bairro`;
-                        })()
-                      : store.deliveryFee <= 0
-                        ? 'Entrega grátis'
-                        : `Entrega ${formatCurrencyBRL(store.deliveryFee)}`}
-                </span>
-              </span>
-            )}
-            {store.acceptsDelivery &&
-              deliveryPricing?.freeDeliveryEnabled &&
-              deliveryPricing.freeDeliveryMinAmount > 0 && (
-                <span className="text-[#4ADE80] font-mono tabular-nums whitespace-nowrap">
-                  Grátis acima de {formatCurrencyBRL(deliveryPricing.freeDeliveryMinAmount)}
-                </span>
-              )}
-            {store.acceptsDelivery && store.acceptsPickup && (
-              <span className="whitespace-nowrap text-[#D1D5DB]">Retirada disponível</span>
-            )}
-            {!store.acceptsDelivery && store.acceptsPickup && (
-              <span className="whitespace-nowrap text-[#D1D5DB]">Somente retirada</span>
-            )}
-            {store.minimumOrderAmount > 0 && (
-              <span className="text-[#D1D5DB] font-mono tabular-nums whitespace-nowrap">
-                Pedido mín. {formatCurrencyBRL(store.minimumOrderAmount)}
-              </span>
-            )}
+            <button
+              type="button"
+              onClick={() => setStoreMenuOpen(true)}
+              aria-label="Ver informações da loja"
+              className={`min-h-[38px] px-3 rounded-full text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${tokens.secondaryPillBtn}`}
+            >
+              <Info className="w-3.5 h-3.5 text-[#F5B900]" aria-hidden="true" />
+              <span>Informações</span>
+            </button>
+          </div>
+
+          {/* Sequence 3: Single Horizontal 3-Column Store Info Strip (Entrega | Grátis acima de | Endereço) */}
+          <div className={`rounded-2xl ${tokens.surfaceCard} overflow-hidden`}>
+            <div className={`grid grid-cols-[minmax(0,0.88fr)_minmax(0,0.94fr)_minmax(0,1.18fr)] sm:grid-cols-3 divide-x ${isDark ? 'divide-[#242936]' : 'divide-[#E6E9F2]'}`}>
+              {/* Col 1: Delivery Fee */}
+              <div className="px-2 sm:px-3 py-2 flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <Bike className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#F5B900] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className={`text-[10px] font-medium ${tokens.textMuted} leading-none truncate`}>
+                    {store.acceptsDelivery ? (usesRegionalPricing ? 'Entrega por bairro' : 'Entrega') : 'Modalidade'}
+                  </p>
+                  <p className={`text-[11px] sm:text-xs font-extrabold ${tokens.textPrimary} font-mono tabular-nums truncate mt-0.5`}>
+                    {!store.acceptsDelivery
+                      ? 'Somente retirada'
+                      : usesRegionalPricing
+                        ? (() => {
+                            const activeList = deliveryRegions.filter(
+                              (r) => r.status === 'active' && !r.isTemporarilySuspended,
+                            );
+                            const sample = activeList.length > 0 ? activeList : deliveryRegions;
+                            const fees = sample.map((r) => r.deliveryFee);
+                            const minFee = Math.min(...fees);
+                            const maxFee = Math.max(...fees);
+                            return minFee === maxFee
+                              ? minFee <= 0
+                                ? 'Entrega grátis'
+                                : formatCurrencyBRL(minFee)
+                              : `${formatCurrencyBRL(minFee)}–${formatCurrencyBRL(maxFee)}`;
+                          })()
+                        : store.deliveryFee <= 0
+                          ? 'Entrega grátis'
+                          : formatCurrencyBRL(store.deliveryFee)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Col 2: Free Delivery Threshold OR Conditions */}
+              <div className="px-2 sm:px-3 py-2 flex items-center gap-1.5 sm:gap-2 min-w-0">
+                <Gift className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#F5B900] shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  {store.acceptsDelivery &&
+                  deliveryPricing?.freeDeliveryEnabled &&
+                  deliveryPricing.freeDeliveryMinAmount > 0 ? (
+                    <>
+                      <p className={`text-[10px] font-medium ${tokens.textMuted} leading-none truncate`}>
+                        Grátis acima de
+                      </p>
+                      <p className={`text-[11px] sm:text-xs font-extrabold ${tokens.textPrimary} font-mono tabular-nums truncate mt-0.5`}>
+                        {formatCurrencyBRL(deliveryPricing.freeDeliveryMinAmount)}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <p className={`text-[10px] font-medium ${tokens.textMuted} leading-none truncate`}>
+                        {store.minimumOrderAmount > 0 ? 'Pedido mín.' : 'Condições'}
+                      </p>
+                      <p className={`text-[11px] sm:text-xs font-extrabold ${tokens.textPrimary} truncate mt-0.5`}>
+                        {store.minimumOrderAmount > 0
+                          ? formatCurrencyBRL(store.minimumOrderAmount)
+                          : store.acceptsDelivery && store.acceptsPickup
+                            ? 'Entrega/Retirada'
+                            : !store.acceptsDelivery && store.acceptsPickup
+                              ? 'Retirada'
+                              : 'Delivery ativo'}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Col 3: Address (opens Info modal) */}
+              <button
+                type="button"
+                onClick={() => setStoreMenuOpen(true)}
+                aria-label="Ver endereço e horários"
+                className="px-2 sm:px-3 py-2 flex items-center justify-between gap-1 min-w-0 text-left cursor-pointer hover:opacity-85 transition-opacity"
+              >
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <MapPin className="w-4 h-4 sm:w-[18px] sm:h-[18px] text-[#F5B900] shrink-0" aria-hidden="true" />
+                  <p className={`text-[10.5px] sm:text-xs font-semibold ${tokens.textPrimary} line-clamp-2 leading-tight`}>
+                    {store.address || store.openingHours || store.storeName}
+                  </p>
+                </div>
+                <ChevronRight className={`w-3.5 h-3.5 ${tokens.accentText} shrink-0`} aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Content Grid */}
-      <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-2 pb-4 sm:py-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <main className="max-w-6xl mx-auto px-3.5 sm:px-6 pt-1.5 pb-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Catalog Column */}
-        <div className="lg:col-span-7 space-y-4 min-w-0">
-          {/* Active Order Recovery Banner */}
-          {activeTrackedOrders.length > 0 && (
-            <section
-              data-testid="active-orders-recovery-banner"
-              aria-label="Recuperar acompanhamento de pedido em andamento"
-              className="rounded-2xl bg-[#14171F] border border-[#F5B900]/70 p-3.5 sm:p-4 space-y-3 shadow-[0_10px_28px_rgba(245,185,0,0.12)]"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="w-8 h-8 rounded-xl bg-[#F5B900]/15 border border-[#F5B900]/40 flex items-center justify-center shrink-0">
-                  <ShoppingBag className="w-4 h-4 text-[#F5B900]" aria-hidden="true" />
-                </span>
-                <div className="min-w-0">
-                  <h2 className="text-sm sm:text-[15px] font-extrabold text-white leading-tight">
-                    {activeTrackedOrders.length === 1
-                      ? 'Você tem um pedido em andamento'
-                      : `Você tem ${activeTrackedOrders.length} pedidos em andamento`}
-                  </h2>
-                  <p className="text-[11px] text-[#A0A8B8]">
-                    Toque abaixo para voltar ao acompanhamento em tempo real.
-                  </p>
-                </div>
-              </div>
+        <div className="lg:col-span-7 space-y-3.5 min-w-0">
+          {/* Sequence 4 & 5: Horizontal Promo Banner + Dots directly after 3-col strip */}
+          <PublicMenuPromoCarousel
+            slug={store.slug}
+            products={products}
+            combos={combos}
+            fallbackBannerUrl={hasUsableImage(store.bannerUrl) ? store.bannerUrl : undefined}
+            storeName={store.storeName}
+            isDark={isDark}
+            onSelectProduct={(product) => openItemInspector({ kind: 'product', product })}
+            onSelectCombo={(combo) => openItemInspector({ kind: 'combo', combo })}
+            onViewOffers={() => {
+              if (combos.length > 0) {
+                setCategoryFilter('all');
+                if (typeof document !== 'undefined') {
+                  document.getElementById('public-combos-heading')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+              } else if (typeof document !== 'undefined') {
+                document.getElementById('menu-category-tabs-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }}
+          />
 
-              <div className="space-y-2">
-                {activeTrackedOrders.map((entry) => (
-                  <div
-                    key={entry.trackingToken}
-                    className="rounded-xl bg-[#0B0D11] border border-[#282D3A] px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-extrabold font-mono tabular-nums text-white">
-                          Pedido {formatOrderNumber(entry.orderNumber)}
-                        </span>
-                        <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[#F5B900]/15 border border-[#F5B900]/45 text-[#F5B900]">
-                          {ORDER_STATUS_LABELS[entry.status]}
-                        </span>
-                      </div>
-                      {entry.totalAmount > 0 && (
-                        <p className="text-xs text-[#9CA3AF] font-mono tabular-nums">
-                          Total {formatCurrencyBRL(entry.totalAmount)} ·{' '}
-                          {entry.fulfillmentType === 'delivery'
-                            ? 'Entrega'
-                            : 'Retirada'}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => onOrderCreated(entry.trackingToken)}
-                      className="min-h-[38px] px-3.5 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.22)]"
-                    >
-                      <span>Acompanhar pedido</span>
-                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Aviso Legal +18 para Adega */}
-          {isAdega && (
-            <div
-              data-testid="adega-age-notice"
-              className="rounded-2xl bg-[#14171F] border border-[#F5B900]/40 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <span className="w-8 h-8 rounded-xl bg-[#F5B900]/15 border border-[#F5B900]/40 flex items-center justify-center shrink-0 mt-0.5">
-                  <ShieldAlert className="w-4 h-4 text-[#F5B900]" aria-hidden="true" />
-                </span>
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-extrabold text-[#F5B900] uppercase tracking-wide">
-                    Venda proibida a menores de 18 anos
-                  </p>
-                  <p className="text-[11px] text-[#D1D5DB] leading-snug">
-                    {ageConfirmed
-                      ? 'Maioridade confirmada nesta sessão. A entrega ou retirada exige documento com foto do recebedor.'
-                      : 'Para adicionar itens e enviar pedidos nesta adega, confirme ter 18 anos ou mais. Conferência com documento na entrega/retirada.'}
-                  </p>
-                </div>
-              </div>
-              {ageConfirmed ? (
-                <span className="inline-flex items-center gap-1.5 rounded-xl bg-[#22C55E]/15 border border-[#22C55E]/35 px-3 py-1.5 text-[11px] font-bold text-[#4ADE80] shrink-0">
-                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  +18 confirmado
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPendingAgeAction(null);
-                    setAgeCheckChecked(false);
-                    setShowAgeModal(true);
-                  }}
-                  className="min-h-[36px] px-3.5 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs font-extrabold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
-                >
-                  Confirmar +18
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Search Bar & Dynamic Category Filters */}
-          <div className="space-y-3">
+          {/* Expandable Search Input (only shown when user opens search) */}
+          {(searchExpanded || searchTerm.length > 0) && (
             <div className="relative">
               <Search
-                className="w-4 h-4 text-[#9CA3AF] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                className={`w-4 h-4 ${tokens.textMuted} absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none`}
                 aria-hidden="true"
               />
               <input
@@ -2566,771 +1864,717 @@ export function PublicMenuView({
                 }
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full min-h-[48px] pl-11 pr-10 rounded-2xl bg-[#14171F] border border-[#262B38] focus:border-[#F5B900] focus:outline-none text-sm text-white placeholder:text-[#7B8396] transition-colors"
+                className={`w-full min-h-[44px] pl-11 pr-10 rounded-full text-sm transition-colors ${tokens.inputField}`}
               />
-              {searchTerm.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setSearchTerm('')}
-                  aria-label="Limpar busca"
-                  className="w-8 h-8 rounded-lg text-[#9CA3AF] hover:text-white flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm('');
+                  setSearchExpanded(false);
+                }}
+                aria-label="Limpar busca"
+                className={`w-8 h-8 rounded-full ${tokens.textMuted} hover:text-[#F5B900] flex items-center justify-center absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer`}
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
+          )}
 
-            <PublicMenuPromoCarousel
-              slug={store.slug}
-              products={products}
-              combos={combos}
-              onSelectProduct={(product) => openItemInspector({ kind: 'product', product })}
-              onSelectCombo={(combo) => openItemInspector({ kind: 'combo', combo })}
-            />
-
-            {merchandising.customerItems.length > 0 && (
-              <section aria-labelledby="menu-reorder-title" className="space-y-2" data-testid="menu-reorder-section">
-                <div className="flex items-center gap-2">
-                  <Repeat2 className="h-4 w-4 text-[#F5B900]" aria-hidden="true" />
-                  <h2 id="menu-reorder-title" className="text-sm font-extrabold text-white">Peça de novo</h2>
-                  <span className="text-[10px] text-[#8F98AA]">Seus pedidos anteriores</span>
-                </div>
-                <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [scrollbar-width:none]" aria-label="Produtos e combos comprados anteriormente">
-                  {merchandising.customerItems.slice(0, 5).map((entry) => {
-                    const product = entry.kind === 'product' ? products.find((item) => item.id === entry.refId) : undefined;
-                    const combo = entry.kind === 'combo' ? combos.find((item) => item.id === entry.refId) : undefined;
-                    const item = product || combo;
-                    if (!item) return null;
-                    return (
-                      <button key={entry.kind + ':' + entry.refId} type="button"
-                        onClick={() => product ? openItemInspector({ kind: 'product', product }, entry) : combo && openItemInspector({ kind: 'combo', combo })}
-                        className="w-[142px] min-w-[142px] snap-start overflow-hidden rounded-xl border border-[#292E3A] bg-[#14171F] text-left transition-colors hover:border-[#F5B900]/60"
-                        aria-label={`Pedir novamente ${item.name}`}>
-                        <div className="flex h-[76px] items-center justify-center bg-[#0E1117]">
-                          {item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" className="h-full w-full object-cover" /> : <UtensilsCrossed className="h-6 w-6 text-[#737B8D]" aria-hidden="true" />}
-                        </div>
-                        <div className="space-y-1 p-2">
-                          <p className="truncate text-[11px] font-bold text-white">{item.name}</p>
-                          <p className="text-xs font-extrabold text-[#F5B900]">{formatCurrencyBRL(product ? product.unitPrice : (combo as PublicCatalogCombo).salePrice)}</p>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#C7CCD6]"><Repeat2 className="h-3 w-3" /> Comprar novamente</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            {merchandising.bestSellers.length > 0 && (
-              <section aria-labelledby="menu-bestsellers-title" className="space-y-2" data-testid="menu-bestsellers-section">
-                <div className="flex items-center gap-2">
-                  <TrendingUp className="h-4 w-4 text-[#F5B900]" aria-hidden="true" />
-                  <h2 id="menu-bestsellers-title" className="text-sm font-extrabold text-white">Destaques</h2>
-                  <span className="text-[10px] text-[#8F98AA]">Mais vendidos da loja</span>
-                </div>
-                <div className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [scrollbar-width:none]" aria-label="Produtos e combos mais vendidos">
-                  {merchandising.bestSellers.slice(0, 5).map((entry, index) => {
-                    const product = entry.kind === 'product' ? products.find((item) => item.id === entry.refId) : undefined;
-                    const combo = entry.kind === 'combo' ? combos.find((item) => item.id === entry.refId) : undefined;
-                    const item = product || combo;
-                    if (!item) return null;
-                    return (
-                      <button key={entry.kind + ':' + entry.refId} type="button"
-                        onClick={() => product ? openItemInspector({ kind: 'product', product }) : combo && openItemInspector({ kind: 'combo', combo })}
-                        className="w-[142px] min-w-[142px] snap-start overflow-hidden rounded-xl border border-[#292E3A] bg-[#14171F] text-left transition-colors hover:border-[#F5B900]/60"
-                        aria-label={`Ver destaque ${item.name}`}>
-                        <div className="relative flex h-[76px] items-center justify-center bg-[#0E1117]">
-                          {item.imageUrl ? <img src={item.imageUrl} alt="" loading="lazy" className="h-full w-full object-cover" /> : <UtensilsCrossed className="h-6 w-6 text-[#737B8D]" aria-hidden="true" />}
-                          <span className="absolute left-1.5 top-1.5 rounded-full bg-[#F5B900] px-1.5 py-0.5 text-[9px] font-black text-[#111318]">#{index + 1}</span>
-                        </div>
-                        <div className="space-y-1 p-2">
-                          <p className="truncate text-[11px] font-bold text-white">{item.name}</p>
-                          <p className="text-xs font-extrabold text-[#F5B900]">{formatCurrencyBRL(product ? product.unitPrice : (combo as PublicCatalogCombo).salePrice)}</p>
-                          <span className="text-[10px] font-semibold text-[#C7CCD6]">Mais vendido</span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
-
-            <div
-              role="tablist"
-              aria-label="Filtrar categoria do cardápio"
-              data-testid="menu-category-tabs"
-              className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
-            >
-              {categoryTabs.map((tab) => {
-                const isSelected = categoryFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-label={tab.label}
-                    aria-selected={isSelected}
-                    onClick={() => setCategoryFilter(tab.id)}
-                    className={`min-h-[38px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                      isSelected
-                        ? 'bg-[#F5B900] text-[#0B0D11] border border-[#F5B900] shadow-[0_4px_14px_rgba(245,185,0,0.28)]'
-                        : 'bg-[#14171F] border border-[#262B38] text-white hover:border-[#F5B900]/45'
-                    }`}
+          {homeSectionsOrder.map((sectionKey) => {
+            const categoryTabsAndEmptyState =
+              sectionKey === firstCatalogSectionKey ? (
+                <>
+                  {/* Rounded Horizontal Category Pills */}
+                  <div
+                    id="menu-category-tabs-anchor"
+                    role="tablist"
+                    aria-label="Filtrar categoria do cardápio"
+                    data-testid="menu-category-tabs"
+                    className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
                   >
-                    <CategoryGlyph
-                      category={tab.glyph}
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        isSelected ? 'text-[#0B0D11]' : 'text-[#F5B900]'
-                      }`}
-                    />
-                    <span>{tab.label}</span>
-                    <span
-                      aria-hidden="true"
-                      className={`text-[11px] font-mono tabular-nums ${
-                        isSelected ? 'text-[#0B0D11]/80' : 'text-[#9CA3AF]'
-                      }`}
-                    >
-                      ({tab.count})
+                    {categoryTabs.map((tab) => {
+                      const isSelected = categoryFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-label={tab.label}
+                          aria-selected={isSelected}
+                          onClick={() => setCategoryFilter(tab.id)}
+                          className={`min-h-[38px] px-3.5 rounded-full text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                            isSelected
+                              ? 'bg-[#F5B900] text-[#111827] border border-[#F5B900] shadow-[0_4px_14px_rgba(245,185,0,0.3)]'
+                              : tokens.tabInactive
+                          }`}
+                        >
+                          <CategoryGlyph
+                            category={tab.glyph}
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              isSelected ? 'text-[#111827]' : tokens.accentText
+                            }`}
+                          />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {filteredCombos.length === 0 && filteredProducts.length === 0 && (
+                    <div className={`${tokens.surfaceCard} rounded-2xl p-8 text-center space-y-2.5`}>
+                      <Search className={`w-6 h-6 ${tokens.textMuted} mx-auto`} />
+                      <p className={`text-sm font-semibold ${tokens.textPrimary}`}>
+                        {products.length === 0 &&
+                        combos.length === 0 &&
+                        !searchTerm &&
+                        categoryFilter === 'all' &&
+                        storeSegment === 'adega'
+                          ? storeSegmentConfig.digitalMenuConfig.emptyCatalogTitle
+                          : 'Nenhum item encontrado neste filtro'}
+                      </p>
+                      <p className={`text-xs ${tokens.textMuted}`}>
+                        {products.length === 0 &&
+                        combos.length === 0 &&
+                        !searchTerm &&
+                        categoryFilter === 'all' &&
+                        storeSegment === 'adega'
+                          ? storeSegmentConfig.digitalMenuConfig.emptyCatalogDescription
+                          : 'Tente buscar outro nome ou selecione a aba "Todos".'}
+                      </p>
+                      {(searchTerm || categoryFilter !== 'all') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchTerm('');
+                            setCategoryFilter('all');
+                          }}
+                          className={`min-h-[40px] px-4 rounded-full ${tokens.secondaryPillBtn} text-xs font-semibold ${tokens.accentText} cursor-pointer transition-colors`}
+                        >
+                          Mostrar todo o cardápio
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </>
+              ) : null;
+
+            if (sectionKey === 'best_sellers') {
+              if (!showMerchandisingSections || merchandising.bestSellers.length === 0) {
+                return null;
+              }
+              return (
+                <section
+                  key="best_sellers"
+                  aria-labelledby="menu-bestsellers-title"
+                  className="space-y-2.5 pt-0.5"
+                  data-testid="menu-bestsellers-section"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <TrendingUp className={`h-4 w-4 ${tokens.accentText} shrink-0`} aria-hidden="true" />
+                      <h2
+                        id="menu-bestsellers-title"
+                        className={`font-display text-base sm:text-lg font-extrabold ${tokens.textPrimary} truncate`}
+                      >
+                        Destaques
+                      </h2>
+                    </div>
+                    <span className={`text-[11px] font-semibold ${tokens.textMuted} shrink-0 whitespace-nowrap`}>
+                      Mais vendidos da loja
                     </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {filteredCombos.length === 0 && filteredProducts.length === 0 && (
-            <div className="bg-[#14171F] border border-[#242936] rounded-2xl p-8 text-center space-y-2.5">
-              <Search className="w-6 h-6 text-[#7B8396] mx-auto" />
-              <p className="text-sm font-semibold text-white">
-                {products.length === 0 &&
-                combos.length === 0 &&
-                !searchTerm &&
-                categoryFilter === 'all' &&
-                storeSegment === 'adega'
-                  ? storeSegmentConfig.digitalMenuConfig.emptyCatalogTitle
-                  : 'Nenhum item encontrado neste filtro'}
-              </p>
-              <p className="text-xs text-[#9CA3AF]">
-                {products.length === 0 &&
-                combos.length === 0 &&
-                !searchTerm &&
-                categoryFilter === 'all' &&
-                storeSegment === 'adega'
-                  ? storeSegmentConfig.digitalMenuConfig.emptyCatalogDescription
-                  : 'Tente buscar outro nome ou selecione a aba "Todos".'}
-              </p>
-              {(searchTerm || categoryFilter !== 'all') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchTerm('');
-                    setCategoryFilter('all');
-                  }}
-                  className="min-h-[40px] px-4 rounded-xl border border-[#262B38] hover:border-[#F5B900]/60 text-xs font-semibold text-[#F5B900] cursor-pointer transition-colors"
-                >
-                  Mostrar todo o cardápio
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Combos Especiais */}
-          {filteredCombos.length > 0 && (
-            <section aria-labelledby="public-combos-heading" className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <Crown className="w-5 h-5 text-[#F5B900] shrink-0" aria-hidden="true" />
-                  <h2
-                    id="public-combos-heading"
-                    className="font-display text-base sm:text-lg font-extrabold text-white truncate"
+                  </div>
+                  <div
+                    className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
+                    aria-label="Produtos e combos mais vendidos"
                   >
-                    {isAdega ? 'Combos da Adega' : 'Combos Especiais'}
-                  </h2>
-                </div>
-
-                {categoryFilter !== 'combos' ? (
-                  <button
-                    type="button"
-                    onClick={() => setCategoryFilter('combos')}
-                    className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#F5B900] hover:text-[#FFC928] cursor-pointer shrink-0 whitespace-nowrap"
-                  >
-                    <span>Ver todos</span>
-                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <span className="text-xs font-mono tabular-nums text-[#9CA3AF] shrink-0">
-                    {filteredCombos.length}{' '}
-                    {filteredCombos.length === 1 ? 'opção' : 'opções'}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 gap-3.5">
-                {filteredCombos.map((combo) => {
-                  const qty = getItemQuantity('combo', combo.id);
-                  const resolvedComboItems =
-                    isAdega && combo.components && combo.components.length > 0
-                      ? combo.components.map((c) => ({
-                          productName: c.productName,
-                          quantity: c.quantity,
-                          unitLabel: c.unitLabel,
-                        }))
-                      : combo.items;
-                  const itemsSummary = formatComboComposition(resolvedComboItems);
-                  const showComposition =
-                    isAdega && combo.components && combo.components.length > 0
-                      ? itemsSummary.length > 0
-                      : shouldShowComboComposition(combo.description, combo.items);
-                  const titleParts = splitComboTitleHighlight(combo.name);
-                  const promoBadge = comboPromoBadges[combo.id];
-                  const isComboUnavailable =
-                    storeSegment === 'adega' && combo.isAvailable === false;
-                  const comboSavings = isAdega
-                    ? computeComboSavings(combo, products)
-                    : null;
-                  const comboAddCheck = checkComboAdditionStock(combo, 1);
-
-                  return (
-                    <article
-                      key={combo.id}
-                      data-testid={`menu-combo-card-${combo.id}`}
-                      className={`group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 sm:p-3.5 transition-colors duration-150 shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${
-                        isComboUnavailable ? 'opacity-75' : ''
-                      }`}
-                    >
-                      <div className="flex items-stretch gap-3 sm:gap-4">
+                    {merchandising.bestSellers.slice(0, 5).map((entry, index) => {
+                      const product =
+                        entry.kind === 'product'
+                          ? products.find((item) => item.id === entry.refId)
+                          : undefined;
+                      const combo =
+                        entry.kind === 'combo'
+                          ? combos.find((item) => item.id === entry.refId)
+                          : undefined;
+                      const item = product || combo;
+                      if (!item) return null;
+                      return (
                         <button
+                          key={entry.kind + ':' + entry.refId}
                           type="button"
                           onClick={() =>
-                            openItemInspector({ kind: 'combo', combo })
+                            product
+                              ? openItemInspector({ kind: 'product', product })
+                              : combo && openItemInspector({ kind: 'combo', combo })
                           }
-                          aria-label={`Ver detalhes de ${combo.name}`}
-                          className="relative w-[44%] sm:w-[45%] min-h-[142px] sm:min-h-[168px] rounded-xl overflow-hidden bg-gradient-to-br from-[#1C212E] via-[#141821] to-[#0A0C10] border border-[#262C3A] flex flex-col items-center justify-center shrink-0 cursor-pointer group-hover:border-[#F5B900]/40 transition-colors"
+                          className={`w-[148px] min-w-[148px] sm:w-[162px] sm:min-w-[162px] snap-start rounded-2xl p-2 ${tokens.surfaceCardHover} text-left flex flex-col justify-between gap-1.5 transition-all duration-150 cursor-pointer`}
+                          aria-label={`Ver destaque ${item.name}`}
                         >
-                          {promoBadge && <ComboPromoBadgePill badge={promoBadge} />}
-                          {hasUsableImage(combo.imageUrl) ? (
-                            <img
-                              src={combo.imageUrl}
-                              alt={combo.name}
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              onError={() => markImageBroken(combo.imageUrl)}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                            />
-                          ) : (
-                            <>
-                              <CategoryGlyph
-                                category="combo"
-                                className="w-7 h-7 text-[#F5B900]"
-                              />
-                              <span className="text-[11px] font-medium text-[#9CA3AF] mt-1">
-                                Combo
-                              </span>
-                            </>
-                          )}
-                        </button>
-
-                        <div className="flex-1 min-w-0 flex flex-col justify-between gap-2 py-0.5">
                           <div className="space-y-1.5 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openItemInspector({ kind: 'combo', combo })
-                              }
-                              className="text-left w-full cursor-pointer"
+                            <div
+                              className={`relative aspect-[4/3] w-full rounded-xl overflow-hidden flex items-center justify-center ${tokens.mediaBox}`}
                             >
-                              <h3 className="font-display text-base sm:text-xl font-extrabold text-white group-hover:text-[#FFC928] transition-colors leading-tight tracking-tight">
-                                <span>{titleParts.prefix}</span>
-                                {titleParts.highlightNumber && (
-                                  <span className="text-[#F5B900]">
-                                    {titleParts.highlightNumber}
-                                  </span>
-                                )}
-                                {titleParts.suffix && <span>{titleParts.suffix}</span>}
-                              </h3>
-                            </button>
-
-                            {combo.description && (
-                              <p className="text-xs sm:text-[13px] text-[#D1D5DB] leading-snug line-clamp-2">
-                                {combo.description}
-                              </p>
-                            )}
-                            {showComposition && itemsSummary && (
-                              <p className="text-xs text-[#9CA3AF] line-clamp-2">
-                                Inclui: {itemsSummary}
-                              </p>
-                            )}
-                            {isAdega && comboSavings && (
-                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                                <span className="line-through text-[#9CA3AF] font-mono tabular-nums">
-                                  {formatCurrencyBRL(comboSavings.standaloneTotal)}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full bg-[#22C55E]/15 border border-[#22C55E]/35 text-[#4ADE80] font-bold">
-                                  Economia de {formatCurrencyBRL(comboSavings.savingsAmount)} (-{comboSavings.savingsPercent}%)
-                                </span>
-                              </div>
-                            )}
-                            {isComboUnavailable ? (
-                              <p className="text-xs font-semibold text-[#FCA5A5]">
-                                Indisponível no estoque
-                              </p>
-                            ) : (
-                              isAdega &&
-                              typeof combo.maxAvailableQty === 'number' &&
-                              combo.maxAvailableQty > 0 &&
-                              combo.maxAvailableQty <= 5 && (
-                                <p className="text-[11px] font-semibold text-[#FCD34D]">
-                                  Últimos {combo.maxAvailableQty} combos disponíveis
-                                </p>
-                              )
-                            )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <span className="text-lg sm:text-2xl font-extrabold text-[#F5B900] font-mono tabular-nums whitespace-nowrap">
-                              {formatCurrencyBRL(combo.salePrice)}
-                            </span>
-
-                            {isComboUnavailable ? (
-                              <button
-                                type="button"
-                                disabled
-                                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-xl bg-[#242936] text-[#9CA3AF] text-xs font-bold inline-flex items-center gap-1.5 cursor-not-allowed shrink-0 whitespace-nowrap"
-                              >
-                                <span>Indisponível</span>
-                              </button>
-                            ) : qty === 0 ? (
-                              <button
-                                type="button"
-                                disabled={!comboAddCheck.allowed}
-                                onClick={() =>
-                                  updateItemQuantity('combo', combo.id, 1)
-                                }
-                                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0 whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.22)]"
-                              >
-                                <ShoppingCart className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Adicionar</span>
-                              </button>
-                            ) : (
-                              <div className="inline-flex items-center gap-1.5 bg-[#0A0C10] border border-[#F5B900]/60 rounded-xl p-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateItemQuantity('combo', combo.id, -1)
-                                  }
-                                  aria-label={`Diminuir ${combo.name}`}
-                                  className="w-8 h-8 rounded-lg bg-[#181C24] hover:bg-[#232834] flex items-center justify-center text-white cursor-pointer transition-colors"
-                                >
-                                  <Minus className="w-4 h-4" />
-                                </button>
-                                <span className="w-6 text-center text-sm font-mono font-bold tabular-nums text-[#F5B900]">
-                                  {qty}
-                                </span>
-                                <button
-                                  type="button"
-                                  disabled={!comboAddCheck.allowed}
-                                  onClick={() =>
-                                    updateItemQuantity('combo', combo.id, 1)
-                                  }
-                                  aria-label={`Aumentar ${combo.name}`}
-                                  className="w-8 h-8 rounded-lg bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] flex items-center justify-center text-[#0B0D11] cursor-pointer disabled:cursor-not-allowed transition-colors"
-                                >
-                                  <Plus className="w-4 h-4" />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Dynamic Category Product Sections (Bebidas Geladas + Lanches/Other Cards + Adega Catalog) */}
-          {groupedProductSections.map((group) => (
-            <section
-              key={group.category}
-              aria-labelledby={`public-cat-${group.category}`}
-              className="space-y-3"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <CategoryGlyph
-                    category={group.category}
-                    className="w-5 h-5 text-[#F5B900] shrink-0"
-                  />
-                  <h2
-                    id={`public-cat-${group.category}`}
-                    className="font-display text-base sm:text-lg font-extrabold text-white truncate"
-                  >
-                    {isAdega
-                      ? group.category
-                      : formatCategorySectionTitle(group.category)}
-                  </h2>
-                </div>
-
-                {categoryFilter !== group.category ? (
-                  <button
-                    type="button"
-                    onClick={() => setCategoryFilter(group.category)}
-                    className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#F5B900] hover:text-[#FFC928] cursor-pointer shrink-0 whitespace-nowrap"
-                  >
-                    <span>Ver todos</span>
-                    <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                ) : (
-                  <span className="text-xs font-mono tabular-nums text-[#9CA3AF] shrink-0">
-                    {group.items.length}{' '}
-                    {group.items.length === 1 ? 'item' : 'itens'}
-                  </span>
-                )}
-              </div>
-
-              {group.isBeverage && !isAdega ? (
-                <div
-                  className={
-                    categoryFilter === group.category
-                      ? 'grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3'
-                      : 'flex flex-nowrap overflow-x-auto gap-2.5 pb-1 sm:grid sm:grid-cols-3 md:grid-cols-4 sm:gap-3 [&::-webkit-scrollbar]:hidden [scrollbar-width:none]'
-                  }
-                >
-                  {group.items.map((product) => {
-                    const qty = getItemQuantity('product', product.id);
-                    return (
-                      <article
-                        key={product.id}
-                        className={`group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 flex flex-col justify-between gap-1.5 transition-colors duration-150 ${
-                          categoryFilter === group.category
-                            ? 'w-full'
-                            : 'w-[110px] sm:w-auto shrink-0'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openItemInspector({ kind: 'product', product })
-                          }
-                          aria-label={`Ver detalhes de ${product.name}`}
-                          className="w-full h-20 sm:h-24 rounded-xl overflow-hidden bg-[#0D1017]/70 flex items-center justify-center cursor-pointer transition-colors"
-                        >
-                          {hasUsableImage(product.imageUrl) ? (
-                            <img
-                              src={product.imageUrl}
-                              alt={product.name}
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              onError={() => markImageBroken(product.imageUrl)}
-                              className="w-full h-full object-contain p-1 group-hover:scale-105 transition-transform duration-200"
-                            />
-                          ) : (
-                            <CategoryGlyph
-                              category={product.category}
-                              className="w-7 h-7 text-[#F5B900]"
-                            />
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openItemInspector({ kind: 'product', product })
-                          }
-                          className="text-center w-full cursor-pointer px-0.5"
-                        >
-                          <h3 className="text-[11px] sm:text-xs font-bold text-white group-hover:text-[#F5B900] transition-colors leading-tight line-clamp-2 min-h-[2rem] flex items-center justify-center">
-                            {product.name}
-                          </h3>
-                        </button>
-
-                        <div className="flex items-center justify-between gap-1 pt-0.5">
-                          <span className="text-[13px] sm:text-sm font-extrabold text-[#F5B900] font-mono tabular-nums whitespace-nowrap">
-                            {formatCurrencyBRL(product.unitPrice)}
-                          </span>
-
-                          {qty === 0 ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateItemQuantity('product', product.id, 1)
-                              }
-                              aria-label={`Adicionar ${product.name}`}
-                              className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] flex items-center justify-center cursor-pointer transition-colors shrink-0 shadow-[0_4px_12px_rgba(245,185,0,0.28)]"
-                            >
-                              <Plus className="w-4 h-4 stroke-[2.7]" />
-                            </button>
-                          ) : (
-                            <div className="inline-flex items-center gap-0.5 bg-[#0A0C10] border border-[#F5B900]/60 rounded-full p-0.5 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateItemQuantity('product', product.id, -1)
-                                }
-                                aria-label={`Diminuir ${product.name}`}
-                                className="w-6 h-6 rounded-full bg-[#181C24] hover:bg-[#232834] flex items-center justify-center text-white cursor-pointer transition-colors"
-                              >
-                                <Minus className="w-3 h-3" />
-                              </button>
-                              <span className="w-4 text-center text-[11px] font-mono font-bold tabular-nums text-[#F5B900]">
-                                {qty}
+                              {hasUsableImage(item.imageUrl) ? (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  onError={() => markImageBroken(item.imageUrl)}
+                                  className={`h-full w-full ${
+                                    product && (isAdega || isBeverageCategory(product.category))
+                                      ? 'object-contain p-1.5'
+                                      : 'object-cover'
+                                  }`}
+                                />
+                              ) : (
+                                <CategoryGlyph
+                                  category={combo ? 'combo' : (product?.category ?? 'all')}
+                                  className={`h-7 w-7 ${tokens.accentText}`}
+                                />
+                              )}
+                              <span className="absolute left-1.5 top-1.5 rounded-full bg-[#F5B900] px-2 py-0.5 text-[10px] font-black text-[#111827] shadow-[0_2px_8px_rgba(0,0,0,0.3)]">
+                                #{index + 1}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateItemQuantity('product', product.id, 1)
-                                }
-                                aria-label={`Aumentar ${product.name}`}
-                                className="w-6 h-6 rounded-full bg-[#F5B900] hover:bg-[#FFC928] flex items-center justify-center text-[#0B0D11] cursor-pointer transition-colors"
-                              >
-                                <Plus className="w-3 h-3" />
-                              </button>
                             </div>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {group.items.map((product) => {
-                    const saleOptions = isAdega
-                      ? buildPublicProductSaleOptions(product)
-                      : [];
-                    const selectedOption = isAdega
-                      ? getSelectedProductOption(product)
-                      : null;
-                    const qty = isAdega && selectedOption
-                      ? getItemQuantity(
-                          'product',
-                          product.id,
-                          selectedOption.conversionSource,
-                          selectedOption.packagingConversionId,
-                        )
-                      : getItemQuantity('product', product.id);
-                    const hasAddons = Boolean(
-                      product.addonGroups?.some((g) => g.active && g.options.some((o) => o.active)),
-                    );
-                    const volumeBadge = isAdega
-                      ? formatProductVolumeBadge(product)
-                      : '';
-                    const pendingDemand = isAdega
-                      ? (cartSummary.productDemandById[product.id] ?? 0)
-                      : 0;
-                    const stockState = isAdega
-                      ? getAdegaProductStockPresentation(product, pendingDemand)
-                      : null;
-                    const isOutOfStock = Boolean(
-                      isAdega && stockState?.status === 'out_of_stock',
-                    );
-                    const addCheck =
-                      isAdega && selectedOption
-                        ? checkProductAdditionStock(product, selectedOption, 1)
-                        : { allowed: true };
-                    const displayPrice =
-                      isAdega && selectedOption
-                        ? selectedOption.unitPrice
-                        : product.unitPrice;
+                            <p className={`font-display text-xs font-extrabold ${tokens.textPrimary} leading-tight line-clamp-1 px-0.5`}>
+                              {item.name}
+                            </p>
+                            <p className={`text-[10.5px] font-semibold ${tokens.accentTextStrong} leading-tight truncate px-0.5`}>
+                              Mais vendido
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between gap-1.5 px-0.5 pt-0.5">
+                            <span className={`text-xs sm:text-sm font-extrabold font-mono tabular-nums whitespace-nowrap ${tokens.textPrimary}`}>
+                              {formatCurrencyBRL(
+                                product ? product.unitPrice : (combo as PublicCatalogCombo).salePrice,
+                              )}
+                            </span>
+                            <ChevronRight className={`w-3.5 h-3.5 ${tokens.accentText} shrink-0`} aria-hidden="true" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            }
 
-                    return (
-                      <article
-                        key={product.id}
-                        data-testid={`menu-product-card-${product.id}`}
-                        className={`group bg-[#14171F] border border-[#282D3A] hover:border-[#F5B900]/55 rounded-2xl p-2.5 sm:p-3 flex items-stretch gap-3 transition-colors duration-150 shadow-[0_6px_20px_rgba(0,0,0,0.22)] ${
-                          isOutOfStock ? 'opacity-75' : ''
-                        }`}
+            if (sectionKey === 'reorder') {
+              if (!showMerchandisingSections || merchandising.customerItems.length === 0) {
+                return null;
+              }
+              return (
+                <section
+                  key="reorder"
+                  aria-labelledby="menu-reorder-title"
+                  className="space-y-2.5 pt-0.5"
+                  data-testid="menu-reorder-section"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Repeat2 className={`h-4 w-4 ${tokens.accentText} shrink-0`} aria-hidden="true" />
+                      <h2
+                        id="menu-reorder-title"
+                        className={`font-display text-base sm:text-lg font-extrabold ${tokens.textPrimary} truncate`}
                       >
+                        Peça de novo
+                      </h2>
+                    </div>
+                    <span className={`text-[11px] font-semibold ${tokens.textMuted} shrink-0 whitespace-nowrap`}>
+                      Seus pedidos anteriores
+                    </span>
+                  </div>
+                  <div
+                    className="flex gap-2.5 overflow-x-auto pb-1 snap-x snap-mandatory [&::-webkit-scrollbar]:hidden [scrollbar-width:none]"
+                    aria-label="Produtos e combos comprados anteriormente"
+                  >
+                    {merchandising.customerItems.slice(0, 5).map((entry) => {
+                      const product =
+                        entry.kind === 'product'
+                          ? products.find((item) => item.id === entry.refId)
+                          : undefined;
+                      const combo =
+                        entry.kind === 'combo'
+                          ? combos.find((item) => item.id === entry.refId)
+                          : undefined;
+                      const item = product || combo;
+                      if (!item) return null;
+                      return (
                         <button
+                          key={entry.kind + ':' + entry.refId}
                           type="button"
                           onClick={() =>
-                            openItemInspector({ kind: 'product', product })
+                            product
+                              ? openItemInspector({ kind: 'product', product }, entry)
+                              : combo && openItemInspector({ kind: 'combo', combo })
                           }
-                          aria-label={`Ver detalhes de ${product.name}`}
-                          className="w-28 h-24 sm:w-32 sm:h-28 rounded-xl overflow-hidden bg-gradient-to-br from-[#1C212E] via-[#141821] to-[#0A0C10] border border-[#262C3A] flex items-center justify-center shrink-0 cursor-pointer group-hover:border-[#F5B900]/40 transition-colors"
+                          className={`w-[148px] min-w-[148px] sm:w-[162px] sm:min-w-[162px] snap-start rounded-2xl p-2 ${tokens.surfaceCardHover} text-left flex flex-col justify-between gap-1.5 transition-all duration-150 cursor-pointer`}
+                          aria-label={`Pedir novamente ${item.name}`}
                         >
-                          {hasUsableImage(product.imageUrl) ? (
-                            <img
-                              src={product.imageUrl}
-                              alt={product.name}
-                              loading="lazy"
-                              referrerPolicy="no-referrer"
-                              onError={() => markImageBroken(product.imageUrl)}
-                              className={`w-full h-full ${
-                                isAdega ? 'object-contain p-1.5' : 'object-cover'
-                              } group-hover:scale-105 transition-transform duration-200`}
-                            />
-                          ) : (
-                            <CategoryGlyph
-                              category={product.category}
-                              className="w-6 h-6 text-[#F5B900]"
-                            />
-                          )}
-                        </button>
-
-                        <div className="min-w-0 flex-1 flex flex-col justify-between gap-2 py-0.5">
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <p className="text-[11px] font-medium text-[#9CA3AF]">
-                                {isAdega && product.brand
-                                  ? `${product.brand} · ${product.category}`
-                                  : product.category}
-                              </p>
-                              {isAdega && volumeBadge && (
-                                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#1D2230] border border-[#2C3344] text-[#D1D5DB]">
-                                  {volumeBadge}
-                                </span>
+                          <div className="space-y-1.5 min-w-0">
+                            <div
+                              className={`aspect-[4/3] w-full rounded-xl overflow-hidden flex items-center justify-center ${tokens.mediaBox}`}
+                            >
+                              {hasUsableImage(item.imageUrl) ? (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  referrerPolicy="no-referrer"
+                                  onError={() => markImageBroken(item.imageUrl)}
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <CategoryGlyph
+                                  category={combo ? 'combo' : (product?.category ?? 'all')}
+                                  className={`h-7 w-7 ${tokens.accentText}`}
+                                />
                               )}
                             </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                openItemInspector({ kind: 'product', product })
-                              }
-                              className="text-left w-full cursor-pointer"
+                            <p className={`font-display text-xs font-extrabold ${tokens.textPrimary} leading-tight line-clamp-1 px-0.5`}>
+                              {item.name}
+                            </p>
+                            <p className={`inline-flex items-center gap-1 text-[10.5px] font-semibold ${tokens.accentTextStrong} leading-tight truncate px-0.5`}>
+                              <Repeat2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>Compra anterior</span>
+                            </p>
+                          </div>
+                          <div className="flex items-center justify-between gap-1.5 px-0.5 pt-0.5">
+                            <span className={`text-xs sm:text-sm font-extrabold font-mono tabular-nums whitespace-nowrap ${tokens.textPrimary}`}>
+                              {formatCurrencyBRL(
+                                product ? product.unitPrice : (combo as PublicCatalogCombo).salePrice,
+                              )}
+                            </span>
+                            <ChevronRight className={`w-3.5 h-3.5 ${tokens.accentText} shrink-0`} aria-hidden="true" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            }
+
+            if (sectionKey === 'combos') {
+              return (
+                <Fragment key="combos">
+                  {categoryTabsAndEmptyState}
+                  {filteredCombos.length > 0 && (
+                    <section
+                      aria-labelledby="public-combos-heading"
+                      data-testid="menu-combos-section"
+                      className="space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h2
+                          id="public-combos-heading"
+                          className={`font-display text-base sm:text-lg font-extrabold ${tokens.textPrimary} truncate`}
+                        >
+                          {isAdega ? 'Combos da Adega' : 'Combos Especiais'}
+                        </h2>
+
+                        {categoryFilter !== 'combos' ? (
+                          <button
+                            type="button"
+                            onClick={() => setCategoryFilter('combos')}
+                            className={`inline-flex items-center gap-0.5 text-xs font-bold ${tokens.accentText} hover:opacity-80 cursor-pointer shrink-0 whitespace-nowrap`}
+                          >
+                            <span>Ver todos</span>
+                            <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        ) : (
+                          <span className={`text-xs font-mono tabular-nums ${tokens.textMuted} shrink-0`}>
+                            {filteredCombos.length}{' '}
+                            {filteredCombos.length === 1 ? 'opção' : 'opções'}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3.5">
+                        {filteredCombos.map((combo) => {
+                          const qty = getItemQuantity('combo', combo.id);
+                          const resolvedComboItems =
+                            isAdega && combo.components && combo.components.length > 0
+                              ? combo.components.map((c) => ({
+                                  productName: c.productName,
+                                  quantity: c.quantity,
+                                  unitLabel: c.unitLabel,
+                                }))
+                              : combo.items;
+                          const itemsSummary = formatComboComposition(resolvedComboItems);
+                          const showComposition =
+                            isAdega && combo.components && combo.components.length > 0
+                              ? itemsSummary.length > 0
+                              : shouldShowComboComposition(combo.description, combo.items);
+                          const titleParts = splitComboTitleHighlight(combo.name);
+                          const promoBadge = comboPromoBadges[combo.id];
+                          const isComboUnavailable =
+                            storeSegment === 'adega' && combo.isAvailable === false;
+                          const comboSavings = isAdega
+                            ? computeComboSavings(combo, products)
+                            : null;
+                          const comboAddCheck = checkComboAdditionStock(combo, 1);
+
+                          return (
+                            <article
+                              key={combo.id}
+                              data-testid={`menu-combo-card-${combo.id}`}
+                              className={`group ${tokens.surfaceCardHover} rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between gap-2 transition-all duration-150 ${
+                                isComboUnavailable ? 'opacity-75' : ''
+                              }`}
                             >
-                              <h3 className="font-display text-sm sm:text-[15px] font-extrabold text-white group-hover:text-[#F5B900] transition-colors leading-snug line-clamp-2">
-                                {product.name}
-                              </h3>
-                            </button>
-                            {isAdega && product.description && (
-                              <p className="text-[11px] text-[#9CA3AF] line-clamp-1">
-                                {product.description}
-                              </p>
-                            )}
-                            {isAdega && stockState && (
-                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                                {stockState.status === 'out_of_stock' ? (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EF4444]/15 border border-[#EF4444]/35 text-[#FCA5A5]">
-                                    Sem estoque
+                              <div className="space-y-2 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openItemInspector({ kind: 'combo', combo })
+                                  }
+                                  aria-label={`Ver detalhes de ${combo.name}`}
+                                  className={`relative w-full aspect-[4/3] rounded-xl overflow-hidden ${tokens.mediaBox} flex flex-col items-center justify-center cursor-pointer transition-colors`}
+                                >
+                                  {promoBadge && <ComboPromoBadgePill badge={promoBadge} />}
+                                  {hasUsableImage(combo.imageUrl) ? (
+                                    <img
+                                      src={combo.imageUrl}
+                                      alt={combo.name}
+                                      loading="lazy"
+                                      referrerPolicy="no-referrer"
+                                      onError={() => markImageBroken(combo.imageUrl)}
+                                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                                    />
+                                  ) : (
+                                    <CategoryGlyph
+                                      category="combo"
+                                      className={`w-8 h-8 ${tokens.accentText}`}
+                                    />
+                                  )}
+                                </button>
+
+                                <div className="space-y-0.5 px-0.5 min-w-0">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      openItemInspector({ kind: 'combo', combo })
+                                    }
+                                    className="text-left w-full cursor-pointer"
+                                  >
+                                    <h3 className={`font-display text-[13px] sm:text-sm font-extrabold ${tokens.textPrimary} leading-tight line-clamp-1`}>
+                                      <span>{titleParts.prefix}</span>
+                                      {titleParts.highlightNumber && (
+                                        <span className={isDark ? 'text-[#F5B900]' : 'text-[#9E6B00]'}>
+                                          {titleParts.highlightNumber}
+                                        </span>
+                                      )}
+                                      {titleParts.suffix && <span>{titleParts.suffix}</span>}
+                                    </h3>
+                                  </button>
+
+                                  {(combo.description || (showComposition && itemsSummary)) && (
+                                    <p className={`text-[11px] ${tokens.textMuted} leading-snug line-clamp-2`}>
+                                      {combo.description || itemsSummary}
+                                    </p>
+                                  )}
+
+                                  {isAdega && comboSavings && (
+                                    <p className={`text-[10px] font-bold ${tokens.successText} truncate`}>
+                                      Economia de {formatCurrencyBRL(comboSavings.savingsAmount)} (-{comboSavings.savingsPercent}%)
+                                    </p>
+                                  )}
+
+                                  {isComboUnavailable && (
+                                    <p className={`text-[10px] font-semibold ${tokens.dangerText} truncate`}>
+                                      Indisponível no estoque
+                                    </p>
+                                  )}
+
+                                  {isAdega &&
+                                    !isComboUnavailable &&
+                                    typeof combo.maxAvailableQty === 'number' &&
+                                    combo.maxAvailableQty > 0 &&
+                                    combo.maxAvailableQty <= 5 && (
+                                      <p className={`text-[10px] font-semibold ${tokens.warningText} truncate`}>
+                                        Últimos {combo.maxAvailableQty} combos disponíveis
+                                      </p>
+                                    )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-1.5 px-0.5 pt-0.5">
+                                <span className={`text-sm sm:text-base font-extrabold ${tokens.textPrimary} font-mono tabular-nums whitespace-nowrap`}>
+                                  {formatCurrencyBRL(combo.salePrice)}
+                                </span>
+
+                                {isComboUnavailable ? (
+                                  <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${tokens.badgeNeutral} opacity-70`}>
+                                    Esgotado
                                   </span>
-                                ) : stockState.status === 'low' ? (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#F5B900]/15 border border-[#F5B900]/35 text-[#FCD34D]">
-                                    Últimas unidades ({formatStockQty(stockState.remainingQty, product.saleUnit || 'un')})
-                                  </span>
+                                ) : qty === 0 ? (
+                                  <button
+                                    type="button"
+                                    disabled={!comboAddCheck.allowed}
+                                    onClick={() =>
+                                      updateItemQuantity('combo', combo.id, 1)
+                                    }
+                                    aria-label={`Adicionar ${combo.name}`}
+                                    className={`w-8 h-8 rounded-full ${tokens.primaryBtn} disabled:opacity-45 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0`}
+                                  >
+                                    <Plus className="w-4 h-4 stroke-[2.7]" aria-hidden="true" />
+                                  </button>
                                 ) : (
-                                  <span className="text-[10px] font-semibold text-[#4ADE80]">
-                                    Disponível
-                                  </span>
+                                  <div className={`inline-flex items-center gap-0.5 ${tokens.stepperShell} rounded-full p-0.5 shrink-0`}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateItemQuantity('combo', combo.id, -1)
+                                      }
+                                      aria-label={`Diminuir ${combo.name}`}
+                                      className={`w-6 h-6 rounded-full ${tokens.stepperMinusBtn} flex items-center justify-center cursor-pointer transition-colors`}
+                                    >
+                                      <Minus className="w-3 h-3" />
+                                    </button>
+                                    <span className={`w-4 text-center text-[11px] font-mono font-bold tabular-nums ${tokens.accentTextStrong}`}>
+                                      {qty}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      disabled={!comboAddCheck.allowed}
+                                      onClick={() =>
+                                        updateItemQuantity('combo', combo.id, 1)
+                                      }
+                                      aria-label={`Aumentar ${combo.name}`}
+                                      className="w-6 h-6 rounded-full bg-[#F5B900] hover:bg-[#FFC928] disabled:opacity-45 flex items-center justify-center text-[#111827] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                                    >
+                                      <Plus className="w-3 h-3" />
+                                    </button>
+                                  </div>
                                 )}
                               </div>
-                            )}
-                            {isAdega && saleOptions.length > 1 && selectedOption && (
-                              <div className="flex flex-wrap gap-1 pt-1">
-                                {saleOptions.map((opt) => {
-                                  const isOptSelected = opt.key === selectedOption.key;
-                                  const optDisabled =
-                                    stockState?.tracksStock &&
-                                    !stockState.allowNegativeStock &&
-                                    roundQty(stockState.remainingQty) < roundQty(opt.factorToBase) &&
-                                    getItemQuantity(
-                                      'product',
-                                      product.id,
-                                      opt.conversionSource,
-                                      opt.packagingConversionId,
-                                    ) === 0;
-                                  return (
-                                    <button
-                                      key={opt.key}
-                                      type="button"
-                                      disabled={Boolean(optDisabled)}
-                                      onClick={() =>
-                                        setSelectedSaleOptionByProductId((prev) => ({
-                                          ...prev,
-                                          [product.id]: opt.key,
-                                        }))
-                                      }
-                                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
-                                        isOptSelected
-                                          ? 'bg-[#F5B900]/20 border-[#F5B900] text-[#F5B900]'
-                                          : 'bg-[#0B0D11] border-[#262C3A] text-[#D1D5DB] hover:border-[#374151]'
-                                      }`}
-                                    >
-                                      {getSaleOptionDisplayLabel(opt)}
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            )}
-                            {hasAddons && (
-                              <p className="text-[11px] text-[#A0A8B8]">
-                                Toque para escolher adicionais
-                              </p>
-                            )}
-                          </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
+                </Fragment>
+              );
+            }
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                            <div className="flex flex-col">
-                              <span className="text-base sm:text-lg font-extrabold text-[#F5B900] font-mono tabular-nums whitespace-nowrap">
+            return (
+              <Fragment key="products">
+                {categoryTabsAndEmptyState}
+                {groupedProductSections.map((group) => (
+                  <section
+                    key={group.category}
+                    aria-labelledby={`public-cat-${group.category}`}
+                    data-testid="menu-products-section"
+                    className="space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <h2
+                        id={`public-cat-${group.category}`}
+                        className={`font-display text-base sm:text-lg font-extrabold ${tokens.textPrimary} truncate`}
+                      >
+                        {isAdega
+                          ? group.category
+                          : formatCategorySectionTitle(group.category)}
+                      </h2>
+
+                      {categoryFilter !== group.category ? (
+                        <button
+                          type="button"
+                          onClick={() => setCategoryFilter(group.category)}
+                          className={`inline-flex items-center gap-0.5 text-xs font-bold ${tokens.accentText} hover:opacity-80 cursor-pointer shrink-0 whitespace-nowrap`}
+                        >
+                          <span>Ver todos</span>
+                          <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <span className={`text-xs font-mono tabular-nums ${tokens.textMuted} shrink-0`}>
+                          {group.items.length}{' '}
+                          {group.items.length === 1 ? 'item' : 'itens'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-2.5 sm:gap-3.5">
+                      {group.items.map((product) => {
+                        const saleOptions = isAdega
+                          ? buildPublicProductSaleOptions(product)
+                          : [];
+                        const selectedOption = isAdega
+                          ? getSelectedProductOption(product)
+                          : null;
+                        const qty = isAdega && selectedOption
+                          ? getItemQuantity(
+                              'product',
+                              product.id,
+                              selectedOption.conversionSource,
+                              selectedOption.packagingConversionId,
+                            )
+                          : getItemQuantity('product', product.id);
+                        const hasAddons = Boolean(
+                          product.addonGroups?.some((g) => g.active && g.options.some((o) => o.active)),
+                        );
+                        const volumeBadge = isAdega
+                          ? formatProductVolumeBadge(product)
+                          : '';
+                        const pendingDemand = isAdega
+                          ? (cartSummary.productDemandById[product.id] ?? 0)
+                          : 0;
+                        const stockState = isAdega
+                          ? getAdegaProductStockPresentation(product, pendingDemand)
+                          : null;
+                        const isOutOfStock = Boolean(
+                          isAdega && stockState?.status === 'out_of_stock',
+                        );
+                        const addCheck =
+                          isAdega && selectedOption
+                            ? checkProductAdditionStock(product, selectedOption, 1)
+                            : { allowed: true };
+                        const displayPrice =
+                          isAdega && selectedOption
+                            ? selectedOption.unitPrice
+                            : product.unitPrice;
+
+                        return (
+                          <article
+                            key={product.id}
+                            data-testid={`menu-product-card-${product.id}`}
+                            className={`group ${tokens.surfaceCardHover} rounded-2xl p-2 sm:p-2.5 flex flex-col justify-between gap-2 transition-all duration-150 ${
+                              isOutOfStock ? 'opacity-75' : ''
+                            }`}
+                          >
+                            <div className="space-y-2 min-w-0">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openItemInspector({ kind: 'product', product })
+                                }
+                                aria-label={`Ver detalhes de ${product.name}`}
+                                className={`relative w-full aspect-[4/3] rounded-xl overflow-hidden ${tokens.mediaBox} flex items-center justify-center cursor-pointer transition-colors`}
+                              >
+                                {hasUsableImage(product.imageUrl) ? (
+                                  <img
+                                    src={product.imageUrl}
+                                    alt={product.name}
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    onError={() => markImageBroken(product.imageUrl)}
+                                    className={`w-full h-full ${
+                                      isAdega || group.isBeverage
+                                        ? 'object-contain p-1.5'
+                                        : 'object-cover'
+                                    } group-hover:scale-105 transition-transform duration-200`}
+                                  />
+                                ) : (
+                                  <CategoryGlyph
+                                    category={product.category}
+                                    className={`w-7 h-7 ${tokens.accentText}`}
+                                  />
+                                )}
+                                {isAdega && volumeBadge && (
+                                  <span className={`absolute bottom-1.5 right-1.5 text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded ${tokens.badgeNeutral}`}>
+                                    {volumeBadge}
+                                  </span>
+                                )}
+                              </button>
+
+                              <div className="space-y-0.5 px-0.5 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openItemInspector({ kind: 'product', product })
+                                  }
+                                  className="text-left w-full cursor-pointer"
+                                >
+                                  <h3 className={`font-display text-[13px] sm:text-sm font-extrabold ${tokens.textPrimary} leading-tight line-clamp-2`}>
+                                    {product.name}
+                                  </h3>
+                                </button>
+
+                                {product.description ? (
+                                  <p className={`text-[11px] ${tokens.textMuted} leading-snug line-clamp-1`}>
+                                    {product.description}
+                                  </p>
+                                ) : hasAddons ? (
+                                  <p className={`text-[11px] ${tokens.textMuted} leading-snug line-clamp-1`}>
+                                    Toque para escolher adicionais
+                                  </p>
+                                ) : isAdega && product.brand ? (
+                                  <p className={`text-[11px] ${tokens.textMuted} leading-snug line-clamp-1`}>
+                                    {product.brand}
+                                  </p>
+                                ) : null}
+
+                                {isAdega && stockState && (
+                                  <p
+                                    className={`text-[10px] font-semibold ${
+                                      stockState.status === 'out_of_stock'
+                                        ? tokens.dangerText
+                                        : stockState.status === 'low'
+                                          ? tokens.warningText
+                                          : tokens.successText
+                                    }`}
+                                  >
+                                    {stockState.status === 'out_of_stock'
+                                      ? 'Sem estoque'
+                                      : stockState.status === 'low'
+                                        ? `Restam ${formatStockQty(stockState.remainingQty, product.saleUnit || 'un')}`
+                                        : 'Disponível'}
+                                  </p>
+                                )}
+
+                                {isAdega && saleOptions.length > 1 && selectedOption && (
+                                  <div className="flex flex-wrap gap-1 pt-0.5">
+                                    {saleOptions.map((opt) => {
+                                      const isOptSelected = opt.key === selectedOption.key;
+                                      const optDisabled =
+                                        stockState?.tracksStock &&
+                                        !stockState.allowNegativeStock &&
+                                        roundQty(stockState.remainingQty) < roundQty(opt.factorToBase) &&
+                                        getItemQuantity(
+                                          'product',
+                                          product.id,
+                                          opt.conversionSource,
+                                          opt.packagingConversionId,
+                                        ) === 0;
+                                      return (
+                                        <button
+                                          key={opt.key}
+                                          type="button"
+                                          disabled={Boolean(optDisabled)}
+                                          onClick={() =>
+                                            setSelectedSaleOptionByProductId((prev) => ({
+                                              ...prev,
+                                              [product.id]: opt.key,
+                                            }))
+                                          }
+                                          className={`px-1.5 py-0.5 rounded-md border text-[9.5px] font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
+                                            isOptSelected
+                                              ? tokens.accentPillBg
+                                              : `${tokens.surfaceSubtle} ${tokens.textSecondary}`
+                                          }`}
+                                        >
+                                          {getSaleOptionDisplayLabel(opt)}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between gap-1.5 px-0.5 pt-0.5">
+                              <span className={`text-sm sm:text-base font-extrabold ${tokens.textPrimary} font-mono tabular-nums whitespace-nowrap`}>
                                 {formatCurrencyBRL(displayPrice)}
                               </span>
-                              {isAdega && selectedOption && selectedOption.factorToBase > 1 && (
-                                <span className="text-[10px] text-[#9CA3AF]">
-                                  {getSaleOptionDisplayLabel(selectedOption)}
-                                </span>
-                              )}
-                            </div>
 
-                            {isOutOfStock && qty === 0 ? (
-                              <button
-                                type="button"
-                                disabled
-                                className="min-h-[36px] px-3 rounded-xl bg-[#242936] text-[#9CA3AF] text-xs font-bold inline-flex items-center gap-1.5 cursor-not-allowed whitespace-nowrap"
-                              >
-                                <span>Indisponível</span>
-                              </button>
-                            ) : qty === 0 ? (
-                              <button
-                                type="button"
-                                disabled={!addCheck.allowed}
-                                onClick={() =>
-                                  updateItemQuantity(
-                                    'product',
-                                    product.id,
-                                    1,
-                                    selectedOption
-                                      ? {
-                                          conversionSource: selectedOption.conversionSource,
-                                          packagingConversionId:
-                                            selectedOption.packagingConversionId,
-                                          unitLabel: selectedOption.unitLabel,
-                                        }
-                                      : undefined,
-                                  )
-                                }
-                                className="min-h-[36px] px-3 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors whitespace-nowrap shadow-[0_4px_12px_rgba(245,185,0,0.2)]"
-                              >
-                                <ShoppingCart className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Adicionar</span>
-                              </button>
-                            ) : (
-                              <div className="inline-flex items-center gap-1.5 bg-[#0A0C10] border border-[#F5B900]/60 rounded-xl p-1">
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    updateItemQuantity(
-                                      'product',
-                                      product.id,
-                                      -1,
-                                      selectedOption
-                                        ? {
-                                            conversionSource: selectedOption.conversionSource,
-                                            packagingConversionId:
-                                              selectedOption.packagingConversionId,
-                                            unitLabel: selectedOption.unitLabel,
-                                          }
-                                        : undefined,
-                                    )
-                                  }
-                                  aria-label={`Diminuir ${product.name}`}
-                                  className="w-7 h-7 rounded-lg bg-[#181C24] hover:bg-[#232834] flex items-center justify-center text-white cursor-pointer transition-colors"
-                                >
-                                  <Minus className="w-3.5 h-3.5" />
-                                </button>
-                                <span className="w-5 text-center text-xs font-mono font-bold tabular-nums text-[#F5B900]">
-                                  {qty}
+                              {isOutOfStock && qty === 0 ? (
+                                <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${tokens.badgeNeutral} opacity-70`}>
+                                  Esgotado
                                 </span>
+                              ) : qty === 0 ? (
                                 <button
                                   type="button"
                                   disabled={!addCheck.allowed}
@@ -3349,22 +2593,175 @@ export function PublicMenuView({
                                         : undefined,
                                     )
                                   }
-                                  aria-label={`Aumentar ${product.name}`}
-                                  className="w-7 h-7 rounded-lg bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] flex items-center justify-center text-[#0B0D11] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                                  aria-label={`Adicionar ${product.name}`}
+                                  className={`w-8 h-8 rounded-full ${tokens.primaryBtn} disabled:opacity-45 flex items-center justify-center cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0`}
                                 >
-                                  <Plus className="w-3.5 h-3.5" />
+                                  <Plus className="w-4 h-4 stroke-[2.7]" aria-hidden="true" />
                                 </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
+                              ) : (
+                                <div className={`inline-flex items-center gap-0.5 ${tokens.stepperShell} rounded-full p-0.5 shrink-0`}>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateItemQuantity(
+                                        'product',
+                                        product.id,
+                                        -1,
+                                        selectedOption
+                                          ? {
+                                              conversionSource: selectedOption.conversionSource,
+                                              packagingConversionId:
+                                                selectedOption.packagingConversionId,
+                                              unitLabel: selectedOption.unitLabel,
+                                            }
+                                          : undefined,
+                                      )
+                                    }
+                                    aria-label={`Diminuir ${product.name}`}
+                                    className={`w-6 h-6 rounded-full ${tokens.stepperMinusBtn} flex items-center justify-center cursor-pointer transition-colors`}
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  <span className={`w-4 text-center text-[11px] font-mono font-bold tabular-nums ${tokens.accentTextStrong}`}>
+                                    {qty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={!addCheck.allowed}
+                                    onClick={() =>
+                                      updateItemQuantity(
+                                        'product',
+                                        product.id,
+                                        1,
+                                        selectedOption
+                                          ? {
+                                              conversionSource: selectedOption.conversionSource,
+                                              packagingConversionId:
+                                                selectedOption.packagingConversionId,
+                                              unitLabel: selectedOption.unitLabel,
+                                            }
+                                          : undefined,
+                                      )
+                                    }
+                                    aria-label={`Aumentar ${product.name}`}
+                                    className="w-6 h-6 rounded-full bg-[#F5B900] hover:bg-[#FFC928] disabled:opacity-45 flex items-center justify-center text-[#111827] cursor-pointer disabled:cursor-not-allowed transition-colors"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </Fragment>
+            );
+          })}
+
+          {/* Active Order Recovery Banner placed below catalog so promo banner stays clear */}
+          {activeTrackedOrders.length > 0 && (
+            <section
+              data-testid="active-orders-recovery-banner"
+              aria-label="Recuperar acompanhamento de pedido em andamento"
+              className={`rounded-2xl ${tokens.surfaceCard} !border-[#F5B900]/70 p-3.5 sm:p-4 space-y-2.5`}
+            >
+              <div className="flex items-center gap-2.5">
+                <span className={`w-8 h-8 rounded-xl ${tokens.accentPillBg} flex items-center justify-center shrink-0`}>
+                  <ShoppingBag className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className={`text-sm font-extrabold ${tokens.textPrimary} leading-tight`}>
+                    {activeTrackedOrders.length === 1
+                      ? 'Você tem um pedido em andamento'
+                      : `Você tem ${activeTrackedOrders.length} pedidos em andamento`}
+                  </h2>
+                  <p className={`text-[11px] ${tokens.textMuted}`}>
+                    Toque abaixo para acompanhar em tempo real.
+                  </p>
                 </div>
-              )}
+              </div>
+
+              <div className="space-y-2">
+                {activeTrackedOrders.map((entry) => (
+                  <div
+                    key={entry.trackingToken}
+                    className={`rounded-xl ${tokens.surfaceSubtle} px-3 py-2 flex flex-wrap items-center justify-between gap-2`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className={`text-xs sm:text-sm font-extrabold font-mono tabular-nums ${tokens.textPrimary}`}>
+                          Pedido {formatOrderNumber(entry.orderNumber)}
+                        </span>
+                        <span className={`text-[10.5px] font-bold px-2 py-0.5 rounded-full ${tokens.accentPillBg}`}>
+                          {ORDER_STATUS_LABELS[entry.status]}
+                        </span>
+                      </div>
+                      {entry.totalAmount > 0 && (
+                        <p className={`text-[11px] ${tokens.textMuted} font-mono tabular-nums`}>
+                          Total {formatCurrencyBRL(entry.totalAmount)} ·{' '}
+                          {entry.fulfillmentType === 'delivery' ? 'Entrega' : 'Retirada'}
+                        </p>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onOrderCreated(entry.trackingToken)}
+                      className={`min-h-[34px] px-3.5 rounded-full text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap ${tokens.primaryBtn}`}
+                    >
+                      <span>Acompanhar pedido</span>
+                      <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </section>
-          ))}
+          )}
+
+          {/* Aviso Legal +18 para Adega placed cleanly at bottom of catalog */}
+          {isAdega && (
+            <div
+              data-testid="adega-age-notice"
+              className={`rounded-2xl ${tokens.surfaceCard} !border-[#F5B900]/45 px-3.5 py-3 flex flex-wrap items-center justify-between gap-3`}
+            >
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span className={`w-8 h-8 rounded-xl ${tokens.accentPillBg} flex items-center justify-center shrink-0 mt-0.5`}>
+                  <ShieldAlert className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <p className={`text-xs font-extrabold ${tokens.accentText} uppercase tracking-wide`}>
+                    Venda proibida a menores de 18 anos
+                  </p>
+                  <p className={`text-[11px] ${tokens.textSecondary} leading-snug`}>
+                    {ageConfirmed
+                      ? 'Maioridade confirmada nesta sessão. A entrega ou retirada exige documento com foto do recebedor.'
+                      : 'Para adicionar itens e enviar pedidos nesta adega, confirme ter 18 anos ou mais. Conferência com documento na entrega/retirada.'}
+                  </p>
+                </div>
+              </div>
+              {ageConfirmed ? (
+                <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-bold shrink-0 ${tokens.successBanner} ${tokens.successText}`}>
+                  <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  +18 confirmado
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingAgeAction(null);
+                    setAgeCheckChecked(false);
+                    setShowAgeModal(true);
+                  }}
+                  className={`min-h-[34px] px-3.5 rounded-full text-xs font-extrabold cursor-pointer transition-colors shrink-0 whitespace-nowrap ${tokens.primaryBtn}`}
+                >
+                  Confirmar +18
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Unified Responsive Cart & Checkout (Desktop Sticky Sidebar + Mobile Drawer Sheet) */}
@@ -3372,27 +2769,25 @@ export function PublicMenuView({
           aria-label="Sacola e finalização do pedido"
           className={
             mobileCartOpen
-              ? 'fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:block lg:col-span-5'
+              ? `fixed inset-0 z-50 ${tokens.modalBackdrop} flex items-end sm:items-center justify-center p-0 sm:p-4 lg:static lg:inset-auto lg:z-auto lg:bg-transparent lg:backdrop-blur-none lg:block lg:col-span-5`
               : 'hidden lg:block lg:col-span-5 sticky top-4'
           }
         >
           <div
             className={
               mobileCartOpen
-                ? 'w-full max-w-lg max-h-[92vh] overflow-y-auto bg-[#14171F] border-t sm:border border-[#242936] rounded-t-2xl sm:rounded-2xl p-5 space-y-4 lg:max-w-none lg:max-h-none lg:overflow-visible lg:border lg:rounded-2xl'
-                : 'bg-[#14171F] border border-[#242936] rounded-2xl p-5'
+                ? `w-full max-w-lg max-h-[92vh] overflow-y-auto ${tokens.surfaceCard} rounded-t-2xl sm:rounded-2xl p-5 space-y-4 lg:max-w-none lg:max-h-none lg:overflow-visible lg:rounded-2xl`
+                : `${tokens.surfaceCard} rounded-2xl p-5`
             }
           >
             {mobileCartOpen && (
-              <div className="flex items-center justify-between lg:hidden">
-                <span className="text-xs font-semibold text-[#A0A8B8]">
-                  {store.storeName}
-                </span>
+              <div className="flex items-center justify-between gap-2 lg:hidden">
+                <MenuThemeToggle theme={theme} onToggle={toggleTheme} compact />
                 <button
                   type="button"
                   onClick={() => setMobileCartOpen(false)}
                   aria-label="Fechar sacola"
-                  className="w-9 h-9 rounded-lg border border-[#242936] flex items-center justify-center text-[#9CA3AF] hover:text-white cursor-pointer"
+                  className={`w-9 h-9 rounded-lg border ${tokens.borderSubtle} flex items-center justify-center ${tokens.textMuted} hover:text-[#F5B900] cursor-pointer`}
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3404,14 +2799,33 @@ export function PublicMenuView({
       </main>
 
       {/* Storefront Footer */}
-      <footer className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-6 border-t border-[#242936]/80 text-xs text-[#7B8396] flex flex-wrap items-center justify-between gap-2">
-        <span>{store.storeName} · Pedido online direto com a loja</span>
-        {isAdega && (
-          <span className="text-[#F5B900] font-semibold">
-            Venda proibida a menores de 18 anos
-          </span>
-        )}
-        {store.address && <span>{store.address}</span>}
+      <footer className={`max-w-6xl mx-auto px-4 sm:px-6 pt-4 pb-8 border-t ${tokens.divider} text-[11px] ${tokens.textMuted} flex flex-wrap items-center justify-between gap-2`}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={`font-semibold ${tokens.textSecondary}`}>{store.storeName}</span>
+          {store.openingHours && <span>{store.openingHours}</span>}
+          {store.address && <span>{store.address}</span>}
+          {store.phoneWhatsapp && <span className="font-mono">{store.phoneWhatsapp}</span>}
+          {store.acceptsDelivery && store.acceptsPickup && <span>Retirada disponível</span>}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {isAdega && (
+            <span className={`${tokens.accentText} font-semibold`}>
+              Venda proibida a menores de 18 anos
+            </span>
+          )}
+          {whatsappStoreUrl && (
+            <a
+              href={whatsappStoreUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`font-semibold inline-flex items-center gap-1 ${tokens.successText} hover:underline`}
+            >
+              <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Falar no WhatsApp</span>
+            </a>
+          )}
+        </div>
       </footer>
 
       {/* Quick Item Inspector Modal */}
@@ -3479,36 +2893,36 @@ export function PublicMenuView({
           onClick={(e) => {
             if (e.target === e.currentTarget) setInspectItem(null);
           }}
-          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className={`fixed inset-0 z-50 ${tokens.modalBackdrop} flex items-end sm:items-center justify-center p-0 sm:p-4`}
         >
-          <div className="w-full max-w-md max-h-[92vh] overflow-y-auto bg-[#14171F] border-t sm:border border-[#242936] rounded-t-2xl sm:rounded-2xl p-5 space-y-4">
+          <div className={`w-full max-w-md max-h-[92vh] overflow-y-auto ${tokens.surfaceCard} rounded-t-2xl sm:rounded-2xl p-5 space-y-4`}>
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#1C212E] to-[#0A0C10] border border-[#262C3A] flex items-center justify-center shrink-0">
+                <div className={`w-12 h-12 rounded-xl ${tokens.mediaBox} flex items-center justify-center shrink-0`}>
                   <CategoryGlyph
                     category={
                       inspectItem.kind === 'combo'
                         ? 'combo'
                         : inspectItem.product.category
                     }
-                    className="w-5 h-5 text-[#F5B900]"
+                    className={`w-5 h-5 ${tokens.accentText}`}
                   />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium text-[#A0A8B8]">
+                  <p className={`text-[11px] font-medium ${tokens.textMuted}`}>
                     {inspectItem.kind === 'combo'
                       ? 'Combo especial'
                       : isAdega && inspectItem.product.brand
                         ? `${inspectItem.product.brand} · ${inspectItem.product.category}`
                         : inspectItem.product.category}
                   </p>
-                  <h3 className="font-display text-base font-bold text-white leading-snug">
+                  <h3 className={`font-display text-base font-bold ${tokens.textPrimary} leading-snug`}>
                     {inspectItem.kind === 'combo'
                       ? inspectItem.combo.name
                       : inspectItem.product.name}
                   </h3>
                   {isAdega && inspectItem.kind === 'product' && modalProductVolume && (
-                    <span className="inline-block mt-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#1D2230] border border-[#2C3344] text-[#D1D5DB]">
+                    <span className={`inline-block mt-1 text-[10px] font-mono font-bold px-2 py-0.5 rounded ${tokens.badgeNeutral}`}>
                       {modalProductVolume}
                     </span>
                   )}
@@ -3519,7 +2933,7 @@ export function PublicMenuView({
                 type="button"
                 onClick={() => setInspectItem(null)}
                 aria-label="Fechar detalhes do item"
-                className="w-9 h-9 rounded-lg border border-[#242936] flex items-center justify-center text-[#9CA3AF] hover:text-white cursor-pointer shrink-0"
+                className={`w-9 h-9 rounded-lg border ${tokens.borderSubtle} flex items-center justify-center ${tokens.textMuted} hover:text-[#F5B900] cursor-pointer shrink-0`}
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3530,7 +2944,7 @@ export function PublicMenuView({
                 ? inspectItem.combo.imageUrl
                 : inspectItem.product.imageUrl,
             ) && (
-              <div className="w-full h-44 sm:h-52 rounded-xl overflow-hidden border border-[#242936] bg-[#0A0C10]">
+              <div className={`w-full h-44 sm:h-52 rounded-xl overflow-hidden ${tokens.mediaBox}`}>
                 <img
                   src={
                     inspectItem.kind === 'combo'
@@ -3560,19 +2974,19 @@ export function PublicMenuView({
             )}
 
             {inspectItem.kind === 'combo' && (
-              <div className="p-3.5 rounded-xl bg-[#0A0C10] border border-[#242936] space-y-1.5 text-xs">
+              <div className={`p-3.5 rounded-xl ${tokens.surfaceSubtle} space-y-1.5 text-xs`}>
                 {inspectItem.combo.description && (
-                  <p className="text-[#D1D5DB] leading-relaxed">
+                  <p className={`${tokens.textSecondary} leading-relaxed`}>
                     {inspectItem.combo.description}
                   </p>
                 )}
                 {modalResolvedItems.length > 0 && (
-                  <p className="text-[#9CA3AF]">
+                  <p className={tokens.textMuted}>
                     Composição: {formatComboComposition(modalResolvedItems)}
                   </p>
                 )}
                 {modalComboSavings && (
-                  <p className="text-[#4ADE80] font-semibold">
+                  <p className={`${tokens.successText} font-semibold`}>
                     Economia de {formatCurrencyBRL(modalComboSavings.savingsAmount)} (-{modalComboSavings.savingsPercent}%)
                   </p>
                 )}
@@ -3582,13 +2996,13 @@ export function PublicMenuView({
             {inspectItem.kind === 'product' && isAdega && (
               <div className="space-y-3">
                 {inspectItem.product.description && (
-                  <p className="text-xs text-[#D1D5DB] leading-relaxed">
+                  <p className={`text-xs ${tokens.textSecondary} leading-relaxed`}>
                     {inspectItem.product.description}
                   </p>
                 )}
                 {modalProductOptions.length > 0 && modalSelectedOption && (
                   <div className="space-y-1.5">
-                    <span className="block text-xs font-medium text-[#D1D5DB]">
+                    <span className={`block text-xs font-medium ${tokens.textSecondary}`}>
                       Escolha a apresentação
                     </span>
                     <div className="grid grid-cols-1 gap-1.5">
@@ -3607,8 +3021,8 @@ export function PublicMenuView({
                             }}
                             className={`px-3 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
                               selected
-                                ? 'bg-[#F5B900]/15 border-[#F5B900] text-white'
-                                : 'bg-[#0A0C10] border-[#242936] text-[#D1D5DB] hover:border-[#374151]'
+                                ? `${tokens.accentPillBg}`
+                                : `${tokens.surfaceSubtle} ${tokens.textSecondary} hover:border-[#F5B900]/55`
                             }`}
                           >
                             <span className="font-semibold">
@@ -3617,7 +3031,7 @@ export function PublicMenuView({
                                 ? ` (${opt.factorToBase} un.)`
                                 : ''}
                             </span>
-                            <span className="font-mono font-bold text-[#F5B900]">
+                            <span className={`font-mono font-bold ${tokens.accentTextStrong}`}>
                               {formatCurrencyBRL(opt.unitPrice)}
                             </span>
                           </button>
@@ -3651,11 +3065,11 @@ export function PublicMenuView({
                   return (
                     <section
                       key={group.id}
-                      className="rounded-xl border border-[#2D3444] bg-[#0A0C10] p-3 space-y-2"
+                      className={`rounded-xl ${tokens.surfaceSubtle} p-3 space-y-2`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <strong className="text-xs text-white">{group.name}</strong>
-                        <span className="text-[10px] text-[#A0A8B8]">
+                        <strong className={`text-xs ${tokens.textPrimary}`}>{group.name}</strong>
+                        <span className={`text-[10px] ${tokens.textMuted}`}>
                           {group.isRequired ? 'Obrigatório' : 'Opcional'} · escolha{' '}
                           {group.minSelect} a {group.maxSelect}
                         </span>
@@ -3667,7 +3081,7 @@ export function PublicMenuView({
                           return (
                             <label
                               key={option.id}
-                              className="flex items-center justify-between gap-3 py-1 text-xs text-[#D1D5DB] cursor-pointer"
+                              className={`flex items-center justify-between gap-3 py-1 text-xs ${tokens.textSecondary} cursor-pointer`}
                             >
                               <span className="flex items-center gap-2">
                                 <input
@@ -3694,7 +3108,7 @@ export function PublicMenuView({
             <div>
               <label
                 htmlFor="modal-item-note"
-                className="block text-xs font-medium text-[#D1D5DB] mb-1.5"
+                className={`block text-xs font-medium ${tokens.textSecondary} mb-1.5`}
               >
                 Observação (opcional)
               </label>
@@ -3709,14 +3123,14 @@ export function PublicMenuView({
                     ? 'Ex: bem gelada, entregar na portaria...'
                     : 'Ex: sem cebola, maionese à parte...'
                 }
-                className="w-full min-h-[42px] px-3 rounded-xl bg-[#0A0C10] border border-[#242936] focus:border-[#F5B900] focus:outline-none text-sm text-white"
+                className={`w-full min-h-[42px] px-3 rounded-xl text-sm ${tokens.inputField}`}
               />
             </div>
 
             {checkoutError && (
               <div
                 role="alert"
-                className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs text-[#FCA5A5]"
+                className={`p-3 rounded-xl text-xs ${tokens.dangerBanner} ${tokens.dangerText}`}
               >
                 {checkoutError}
               </div>
@@ -3725,7 +3139,7 @@ export function PublicMenuView({
             {isModalUnavailable && (
               <div
                 role="status"
-                className="p-3 rounded-xl bg-[#EF4444]/10 border border-[#EF4444]/30 text-xs font-semibold text-[#FCA5A5]"
+                className={`p-3 rounded-xl text-xs font-semibold ${tokens.dangerBanner} ${tokens.dangerText}`}
               >
                 Indisponível no estoque no momento.
               </div>
@@ -3734,24 +3148,24 @@ export function PublicMenuView({
             {!isModalUnavailable && isAdega && !modalStockCheck.allowed && (
               <div
                 role="status"
-                className="p-3 rounded-xl bg-[#F5B900]/10 border border-[#F5B900]/30 text-xs font-semibold text-[#FCD34D]"
+                className={`p-3 rounded-xl text-xs font-semibold ${tokens.warningBanner} ${tokens.warningText}`}
               >
                 {modalStockCheck.message}
               </div>
             )}
 
             <div className="flex items-center justify-between gap-3 pt-1">
-              <div className="inline-flex items-center gap-2 bg-[#0A0C10] border border-[#242936] rounded-xl p-1">
+              <div className={`inline-flex items-center gap-2 ${tokens.stepperShell} rounded-xl p-1`}>
                 <button
                   type="button"
                   disabled={isModalUnavailable}
                   onClick={() => setModalQty((q) => Math.max(1, q - 1))}
                   aria-label="Diminuir quantidade"
-                  className="w-9 h-9 rounded-lg bg-[#181C24] flex items-center justify-center text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className={`w-9 h-9 rounded-lg ${tokens.stepperMinusBtn} flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
                   <Minus className="w-4 h-4" />
                 </button>
-                <span className="w-6 text-center text-sm font-mono font-bold tabular-nums text-white">
+                <span className={`w-6 text-center text-sm font-mono font-bold tabular-nums ${tokens.textPrimary}`}>
                   {modalQty}
                 </span>
                 <button
@@ -3759,7 +3173,7 @@ export function PublicMenuView({
                   disabled={isModalUnavailable}
                   onClick={() => setModalQty((q) => Math.min(99, q + 1))}
                   aria-label="Aumentar quantidade"
-                  className="w-9 h-9 rounded-lg bg-[#181C24] flex items-center justify-center text-white cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  className={`w-9 h-9 rounded-lg ${tokens.stepperMinusBtn} flex items-center justify-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed`}
                 >
                   <Plus className="w-4 h-4" />
                 </button>
@@ -3812,7 +3226,7 @@ export function PublicMenuView({
                       : undefined,
                   );
                 }}
-                className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs sm:text-sm font-bold inline-flex items-center justify-between gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors"
+                className={`flex-1 min-h-[46px] px-4 rounded-xl ${tokens.primaryBtn} disabled:opacity-45 text-xs sm:text-sm font-bold inline-flex items-center justify-between gap-2 cursor-pointer disabled:cursor-not-allowed transition-colors`}
               >
                 <span>
                   {isModalUnavailable
@@ -3853,28 +3267,28 @@ export function PublicMenuView({
           role="dialog"
           aria-modal="true"
           aria-label="Confirmação de maioridade"
-          className="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className={`fixed inset-0 z-[60] ${tokens.modalBackdrop} flex items-center justify-center p-4`}
         >
-          <div className="w-full max-w-md bg-[#14171F] border border-[#F5B900]/50 rounded-2xl p-5 space-y-4 shadow-[0_20px_50px_rgba(0,0,0,0.65)]">
+          <div className={`w-full max-w-md ${tokens.surfaceCard} !border-[#F5B900]/55 rounded-2xl p-5 space-y-4 shadow-[0_20px_50px_rgba(0,0,0,0.45)]`}>
             <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#F5B900]/15 border border-[#F5B900]/40 flex items-center justify-center shrink-0">
-                <ShieldAlert className="w-5 h-5 text-[#F5B900]" aria-hidden="true" />
+              <div className={`w-10 h-10 rounded-xl ${tokens.accentPillBg} flex items-center justify-center shrink-0`}>
+                <ShieldAlert className="w-5 h-5" aria-hidden="true" />
               </div>
               <div className="space-y-1">
-                <h3 className="font-display text-base font-extrabold text-white">
+                <h3 className={`font-display text-base font-extrabold ${tokens.textPrimary}`}>
                   Venda proibida a menores de 18 anos
                 </h3>
-                <p className="text-xs text-[#D1D5DB] leading-relaxed">
+                <p className={`text-xs ${tokens.textSecondary} leading-relaxed`}>
                   De acordo com a legislação brasileira, a venda de bebidas alcoólicas e produtos restritos para menores de 18 anos é proibida.
                 </p>
               </div>
             </div>
 
-            <div className="p-3 rounded-xl bg-[#0B0D11] border border-[#242936] text-[11px] text-[#9CA3AF] leading-relaxed">
+            <div className={`p-3 rounded-xl ${tokens.surfaceSubtle} text-[11px] ${tokens.textMuted} leading-relaxed`}>
               A confirmação online declara sua maioridade, mas não dispensa a conferência de documento oficial com foto no momento da entrega ou retirada no balcão.
             </div>
 
-            <label className="flex items-start gap-2.5 text-xs text-white cursor-pointer select-none">
+            <label className={`flex items-start gap-2.5 text-xs ${tokens.textPrimary} cursor-pointer select-none`}>
               <input
                 type="checkbox"
                 checked={ageCheckChecked}
@@ -3893,7 +3307,7 @@ export function PublicMenuView({
                   setShowAgeModal(false);
                   setPendingAgeAction(null);
                 }}
-                className="min-h-[42px] px-4 rounded-xl border border-[#242936] text-xs font-semibold text-[#D1D5DB] hover:text-white cursor-pointer"
+                className={`min-h-[42px] px-4 rounded-xl ${tokens.secondaryPillBtn} text-xs font-semibold cursor-pointer`}
               >
                 Agora não
               </button>
@@ -3901,7 +3315,7 @@ export function PublicMenuView({
                 type="button"
                 disabled={!ageCheckChecked}
                 onClick={handleConfirmAgeMajority}
-                className="min-h-[42px] px-4 rounded-xl bg-[#F5B900] hover:bg-[#FFC928] disabled:bg-[#242936] disabled:text-[#9CA3AF] text-[#0B0D11] text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                className={`min-h-[42px] px-4 rounded-xl ${tokens.primaryBtn} disabled:opacity-45 text-xs font-extrabold cursor-pointer disabled:cursor-not-allowed transition-colors`}
               >
                 Tenho 18 anos ou mais
               </button>
@@ -3910,20 +3324,143 @@ export function PublicMenuView({
         </div>
       )}
 
-      {/* Fixed Bottom Cart Bar ("Meu Pedido") */}
+      {/* Store Information & Menu Modal (opened by ≡ Menu or Informações button) */}
+      {storeMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Informações do estabelecimento"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setStoreMenuOpen(false);
+          }}
+          className={`fixed inset-0 z-[55] ${tokens.modalBackdrop} flex items-end sm:items-center justify-center p-0 sm:p-4`}
+        >
+          <div className={`w-full max-w-md max-h-[90vh] overflow-y-auto ${tokens.surfaceCard} rounded-t-2xl sm:rounded-2xl p-5 space-y-4`}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className={`w-11 h-11 rounded-full border-2 border-[#F5B900] overflow-hidden flex items-center justify-center font-display font-extrabold text-base shrink-0 ${tokens.surfaceSubtle} ${tokens.textPrimary}`}>
+                  {hasUsableImage(store.logoUrl) ? (
+                    <img src={store.logoUrl} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <span>{getStoreMonogram(store.storeName)}</span>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <h3 className={`font-display text-base font-extrabold ${tokens.textPrimary} truncate`}>
+                    {store.storeName}
+                  </h3>
+                  <p className={`text-xs font-semibold ${isClosed ? tokens.dangerText : tokens.successText}`}>
+                    {isClosed ? 'Fechado no momento' : 'Aberto para pedidos'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setStoreMenuOpen(false)}
+                aria-label="Fechar informações da loja"
+                className={`w-9 h-9 rounded-full ${tokens.secondaryPillBtn} flex items-center justify-center cursor-pointer shrink-0`}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className={`rounded-xl ${tokens.surfaceSubtle} p-3.5 space-y-2.5 text-xs`}>
+              {store.address && (
+                <div className="flex items-start gap-2.5">
+                  <MapPin className={`w-4 h-4 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
+                  <div>
+                    <p className={tokens.textMuted}>Endereço</p>
+                    <p className={`font-semibold ${tokens.textPrimary}`}>{store.address}</p>
+                  </div>
+                </div>
+              )}
+              {store.openingHours && (
+                <div className="flex items-start gap-2.5">
+                  <Clock className={`w-4 h-4 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
+                  <div>
+                    <p className={tokens.textMuted}>Horário de funcionamento</p>
+                    <p className={`font-semibold ${tokens.textPrimary}`}>{store.openingHours}</p>
+                  </div>
+                </div>
+              )}
+              {store.phoneWhatsapp && (
+                <div className="flex items-start gap-2.5">
+                  <Phone className={`w-4 h-4 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
+                  <div>
+                    <p className={tokens.textMuted}>Telefone / WhatsApp</p>
+                    <p className={`font-semibold font-mono ${tokens.textPrimary}`}>{store.phoneWhatsapp}</p>
+                  </div>
+                </div>
+              )}
+              <div className="flex items-start gap-2.5">
+                <Truck className={`w-4 h-4 ${tokens.accentText} shrink-0 mt-0.5`} aria-hidden="true" />
+                <div>
+                  <p className={tokens.textMuted}>Modalidades e pedido mínimo</p>
+                  <p className={`font-semibold ${tokens.textPrimary}`}>
+                    {store.acceptsDelivery && store.acceptsPickup
+                      ? 'Entrega e Retirada disponível'
+                      : !store.acceptsDelivery && store.acceptsPickup
+                        ? 'Somente retirada no balcão'
+                        : 'Somente entrega'}
+                    {store.minimumOrderAmount > 0
+                      ? ` · Pedido mín. ${formatCurrencyBRL(store.minimumOrderAmount)}`
+                      : ''}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <MenuThemeToggle theme={theme} onToggle={toggleTheme} />
+              <PWAInstallButton
+                appName="MGW Cardápio Digital"
+                installLabel="Instalar cardápio"
+                tone={isDark ? 'dark' : 'light'}
+                showManualFallback
+              />
+            </div>
+
+            {whatsappStoreUrl && (
+              <a
+                href={whatsappStoreUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`w-full min-h-[44px] px-4 rounded-full text-xs font-bold inline-flex items-center justify-center gap-2 transition-colors ${tokens.whatsappBtn}`}
+              >
+                <MessageCircle className="w-4 h-4 text-[#22C55E]" aria-hidden="true" />
+                <span>Falar no WhatsApp</span>
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Sequence 9: Fixed Bottom Cart Bar ("Meu Pedido") */}
       {!mobileCartOpen && !inspectItem && (
-        <div className="lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] bg-[#0A0C10]/95 backdrop-blur-md">
-          <div className="max-w-lg mx-auto rounded-2xl bg-[#101319] border border-[#F5B900]/75 px-3.5 py-2 flex items-center justify-between gap-3 shadow-[0_8px_28px_rgba(0,0,0,0.55)]">
-            <div className="flex items-center gap-3 min-w-0">
-              <ShoppingCart className="w-5 h-5 text-[#F5B900] shrink-0" aria-hidden="true" />
+        <div className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3.5 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] ${tokens.bottomBarBg}`}>
+          <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`relative w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                  isDark
+                    ? 'bg-[#1D2230] border border-[#2C3344]'
+                    : 'bg-[#FFF7DB] border border-[#F5B900]/45'
+                }`}
+              >
+                <ShoppingCart className="w-5 h-5 text-[#F5B900]" aria-hidden="true" />
+                <span
+                  aria-hidden="true"
+                  className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#EF4444] text-white text-[10px] font-extrabold font-mono tabular-nums flex items-center justify-center shadow-sm"
+                >
+                  {cartSummary.totalItemsCount}
+                </span>
+              </div>
               <div className="min-w-0">
-                <p className="text-sm font-bold text-white leading-tight">Meu Pedido</p>
-                <p className="text-xs text-[#A0A8B8] font-mono tabular-nums truncate">
+                <p className={`text-sm font-extrabold ${tokens.textPrimary} leading-tight`}>Meu Pedido</p>
+                <p className={`text-xs ${tokens.textSecondary} font-mono tabular-nums truncate`}>
                   {cartSummary.totalItemsCount}{' '}
-                  {cartSummary.totalItemsCount === 1 ? 'item' : 'itens'}
-                  {cartSummary.totalItemsCount > 0
-                    ? ` · ${formatCurrencyBRL(cartSummary.totalAmount)}`
-                    : ''}
+                  {cartSummary.totalItemsCount === 1 ? 'item' : 'itens'} · {formatCurrencyBRL(cartSummary.totalAmount)}
                 </p>
               </div>
             </div>
@@ -3931,7 +3468,7 @@ export function PublicMenuView({
             <button
               type="button"
               onClick={() => setMobileCartOpen(true)}
-              className="min-h-[42px] px-5 rounded-full bg-[#F5B900] hover:bg-[#FFC928] text-[#0B0D11] text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 whitespace-nowrap shadow-[0_4px_14px_rgba(245,185,0,0.28)]"
+              className={`min-h-[40px] px-4.5 rounded-full ${tokens.primaryBtn} text-xs sm:text-sm font-extrabold inline-flex items-center gap-1 cursor-pointer transition-colors shrink-0 whitespace-nowrap`}
             >
               <span>Ver Carrinho</span>
               <ChevronRight className="w-4 h-4" aria-hidden="true" />

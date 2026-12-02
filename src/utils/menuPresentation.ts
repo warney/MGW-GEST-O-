@@ -1,4 +1,5 @@
 import type {
+  DigitalMenuHomeSectionKey,
   OnlineOrderCartItem,
   OnlineOrderFulfillment,
   OnlineOrderPaymentMethod,
@@ -35,6 +36,10 @@ export interface StoredCustomerProfile {
   deliveryNeighborhood?: string;
   deliveryCity?: string;
   deliveryRegionId?: string;
+  deliveryStreet?: string;
+  deliveryNumber?: string;
+  deliveryComplement?: string;
+  hasNoNumber?: boolean;
   paymentMethod: OnlineOrderPaymentMethod;
 }
 
@@ -232,6 +237,18 @@ export function parseStoredCustomerProfile(
     if (typeof obj.deliveryRegionId === 'string') {
       result.deliveryRegionId = obj.deliveryRegionId.slice(0, 80);
     }
+    if (typeof obj.deliveryStreet === 'string') {
+      result.deliveryStreet = obj.deliveryStreet.slice(0, 140);
+    }
+    if (typeof obj.deliveryNumber === 'string') {
+      result.deliveryNumber = obj.deliveryNumber.slice(0, 24);
+    }
+    if (typeof obj.deliveryComplement === 'string') {
+      result.deliveryComplement = obj.deliveryComplement.slice(0, 80);
+    }
+    if (typeof obj.hasNoNumber === 'boolean') {
+      result.hasNoNumber = obj.hasNoNumber;
+    }
     if (
       obj.paymentMethod === 'Pix' ||
       obj.paymentMethod === 'Dinheiro' ||
@@ -249,7 +266,7 @@ export function parseStoredCustomerProfile(
 export function serializeStoredCustomerProfile(
   profile: StoredCustomerProfile,
 ): string {
-  return JSON.stringify({
+  const payload: Record<string, unknown> = {
     customerName: profile.customerName.trim().slice(0, 80),
     customerPhone: profile.customerPhone.trim().slice(0, 24),
     fulfillmentType: profile.fulfillmentType,
@@ -259,7 +276,167 @@ export function serializeStoredCustomerProfile(
     deliveryCity: (profile.deliveryCity || '').trim().slice(0, 100),
     deliveryRegionId: (profile.deliveryRegionId || '').trim().slice(0, 80),
     paymentMethod: profile.paymentMethod,
-  });
+  };
+
+  if (profile.deliveryStreet !== undefined) {
+    payload.deliveryStreet = profile.deliveryStreet.trim().slice(0, 140);
+  }
+  if (profile.deliveryNumber !== undefined) {
+    payload.deliveryNumber = profile.deliveryNumber.trim().slice(0, 24);
+  }
+  if (profile.deliveryComplement !== undefined) {
+    payload.deliveryComplement = profile.deliveryComplement.trim().slice(0, 80);
+  }
+  if (profile.hasNoNumber !== undefined) {
+    payload.hasNoNumber = Boolean(profile.hasNoNumber);
+  }
+
+  return JSON.stringify(payload);
+}
+
+export function splitLegacyDeliveryAddress(address: string): {
+  street: string;
+  number: string;
+  hasNoNumber: boolean;
+} {
+  const clean = String(address || '').trim();
+  if (!clean) {
+    return { street: '', number: '', hasNoNumber: false };
+  }
+
+  const snMatch = clean.match(/^(.+?),\s*(S\/N|s\/n|sem n[uú]mero)(?:\s*[-·,].*)?$/i);
+  if (snMatch) {
+    return {
+      street: snMatch[1].trim(),
+      number: '',
+      hasNoNumber: true,
+    };
+  }
+
+  const numMatch = clean.match(/^(.+?),\s*(\d+[A-Za-z0-9/-]*)(?:\s*[-·,].*)?$/);
+  if (numMatch) {
+    return {
+      street: numMatch[1].trim(),
+      number: numMatch[2].trim(),
+      hasNoNumber: false,
+    };
+  }
+
+  return {
+    street: clean,
+    number: '',
+    hasNoNumber: false,
+  };
+}
+
+export function composeDeliveryAddressLine(params: {
+  street: string;
+  number?: string;
+  hasNoNumber?: boolean;
+  neighborhood?: string;
+  city?: string;
+}): string {
+  const street = String(params.street || '').trim();
+  const number = String(params.number || '').trim();
+  const neighborhood = String(params.neighborhood || '').trim();
+  const city = String(params.city || '').trim();
+
+  if (!street) return '';
+
+  const numPart = params.hasNoNumber ? 'S/N' : number;
+  const baseLine = numPart ? `${street}, ${numPart}` : street;
+  const locPart = [neighborhood, city].filter(Boolean).join(', ');
+  const full = locPart ? `${baseLine} - ${locPart}` : baseLine;
+  return full.slice(0, 200);
+}
+
+export function composeDeliveryReferenceLine(params: {
+  complement?: string;
+  reference?: string;
+}): string {
+  const complement = String(params.complement || '').trim();
+  const reference = String(params.reference || '').trim();
+  return [complement, reference ? `Ref: ${reference}` : '']
+    .filter(Boolean)
+    .join(' · ')
+    .slice(0, 140);
+}
+
+export function formatPhoneMaskBR(raw: string): string {
+  const digits = String(raw || '').replace(/\D/g, '').slice(0, 11);
+  if (digits.length === 0) return '';
+  if (digits.length <= 2) return `(${digits}`;
+  if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
+  if (digits.length <= 10) {
+    return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+}
+
+export interface CustomerStepValidationInput {
+  customerName: string;
+  customerPhone: string;
+  fulfillmentType: OnlineOrderFulfillment;
+  usesRegionalPricing: boolean;
+  deliveryNeighborhood: string;
+  deliveryStreet: string;
+  deliveryNumber: string;
+  hasNoNumber: boolean;
+  coverageAvailable?: boolean;
+  coverageMessage?: string;
+}
+
+export function validateCustomerIdentificationStep(
+  input: CustomerStepValidationInput,
+): { valid: boolean; error?: string; field?: string } {
+  if (input.customerName.trim().length < 2) {
+    return {
+      valid: false,
+      field: 'customerName',
+      error: 'Informe seu nome completo (mínimo 2 caracteres).',
+    };
+  }
+  const phoneDigits = input.customerPhone.replace(/\D/g, '');
+  if (phoneDigits.length < 8) {
+    return {
+      valid: false,
+      field: 'customerPhone',
+      error: 'Informe um WhatsApp ou telefone válido com DDD.',
+    };
+  }
+  if (input.fulfillmentType === 'delivery') {
+    if (input.usesRegionalPricing && input.deliveryNeighborhood.trim().length < 2) {
+      return {
+        valid: false,
+        field: 'deliveryNeighborhood',
+        error: 'Selecione ou informe seu bairro para calcular a entrega.',
+      };
+    }
+    if (input.coverageAvailable === false) {
+      return {
+        valid: false,
+        field: 'deliveryNeighborhood',
+        error:
+          input.coverageMessage ||
+          'Não realizamos entregas para o bairro ou horário selecionado.',
+      };
+    }
+    if (input.deliveryStreet.trim().length < 3) {
+      return {
+        valid: false,
+        field: 'deliveryStreet',
+        error: 'Informe o endereço completo (rua ou avenida) para entrega.',
+      };
+    }
+    if (!input.hasNoNumber && input.deliveryNumber.trim().length === 0) {
+      return {
+        valid: false,
+        field: 'deliveryNumber',
+        error: 'Informe o número do endereço ou marque "Sem número".',
+      };
+    }
+  }
+  return { valid: true };
 }
 
 export interface MenuCategoryCounts {
@@ -822,5 +999,83 @@ export function getAdegaProductStockPresentation(
     status: 'available',
   };
 }
+
+export const DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER: readonly DigitalMenuHomeSectionKey[] = [
+  'best_sellers',
+  'combos',
+  'products',
+  'reorder',
+] as const;
+
+export const DIGITAL_MENU_HOME_SECTION_META: Record<
+  DigitalMenuHomeSectionKey,
+  { title: string; description: string }
+> = {
+  best_sellers: {
+    title: 'Destaques (Mais vendidos da loja)',
+    description: 'Carrossel automático com os produtos e combos mais vendidos nos últimos 30 dias.',
+  },
+  combos: {
+    title: 'Combos Especiais',
+    description: 'Grade com os combos promocionais ativos do estabelecimento.',
+  },
+  products: {
+    title: 'Produtos por Categoria',
+    description: 'Abas de categorias e listagem completa dos produtos.',
+  },
+  reorder: {
+    title: 'Peça de novo',
+    description: 'Atalho com os itens comprados anteriormente pelo cliente.',
+  },
+};
+
+const VALID_HOME_SECTION_KEYS = new Set<DigitalMenuHomeSectionKey>(
+  DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER,
+);
+
+export function normalizeDigitalMenuHomeSectionsOrder(
+  raw: unknown,
+): DigitalMenuHomeSectionKey[] {
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+  }
+  const result: DigitalMenuHomeSectionKey[] = [];
+  if (Array.isArray(parsed)) {
+    for (const item of parsed) {
+      const candidate = String(item || '').trim() as DigitalMenuHomeSectionKey;
+      if (VALID_HOME_SECTION_KEYS.has(candidate) && !result.includes(candidate)) {
+        result.push(candidate);
+      }
+    }
+  }
+  for (const fallbackKey of DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER) {
+    if (!result.includes(fallbackKey)) {
+      result.push(fallbackKey);
+    }
+  }
+  return result;
+}
+
+export function moveDigitalMenuHomeSection(
+  order: readonly DigitalMenuHomeSectionKey[],
+  key: DigitalMenuHomeSectionKey,
+  direction: 'up' | 'down',
+): DigitalMenuHomeSectionKey[] {
+  const normalized = normalizeDigitalMenuHomeSectionsOrder(order);
+  const index = normalized.indexOf(key);
+  if (index === -1) return normalized;
+  const targetIndex = direction === 'up' ? index - 1 : index + 1;
+  if (targetIndex < 0 || targetIndex >= normalized.length) return normalized;
+  const next = [...normalized];
+  const [moved] = next.splice(index, 1);
+  next.splice(targetIndex, 0, moved);
+  return next;
+}
+
 
 

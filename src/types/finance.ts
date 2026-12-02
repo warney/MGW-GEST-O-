@@ -199,6 +199,12 @@ export type OnlineOrderFulfillment = 'delivery' | 'pickup';
 
 export type OnlineOrderPaymentMethod = 'Pix' | 'Dinheiro' | 'Cartão';
 
+export type DigitalMenuHomeSectionKey =
+  | 'best_sellers'
+  | 'combos'
+  | 'products'
+  | 'reorder';
+
 export interface DigitalMenuSettings {
   tenantId: string;
   slug: string;
@@ -218,6 +224,7 @@ export interface DigitalMenuSettings {
   logoPath?: string;
   bannerUrl?: string;
   bannerPath?: string;
+  homeSectionsOrder?: DigitalMenuHomeSectionKey[];
   updatedAtMs?: number;
 }
 

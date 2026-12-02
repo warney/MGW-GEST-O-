@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Loader2, Trash2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { getSupabaseClient } from '../lib/supabase';
+import { isDemoSandboxActive } from '../services/demoSandbox';
 import { deleteTenantMenuImage, uploadTenantMenuImage } from '../services/storageService';
 import type { PublicCatalogCombo, PublicCatalogProduct } from '../types/finance';
 
@@ -38,12 +39,20 @@ export function PublicMenuPromoCarousel({
   combos,
   onSelectProduct,
   onSelectCombo,
+  onViewOffers,
+  fallbackBannerUrl,
+  storeName,
+  isDark = true,
 }: {
   slug: string;
   products: PublicCatalogProduct[];
   combos: PublicCatalogCombo[];
   onSelectProduct: (product: PublicCatalogProduct) => void;
   onSelectCombo: (combo: PublicCatalogCombo) => void;
+  onViewOffers?: () => void;
+  fallbackBannerUrl?: string;
+  storeName?: string;
+  isDark?: boolean;
 }) {
   const [banners, setBanners] = useState<PublicPromoBanner[]>([]);
   const [active, setActive] = useState(0);
@@ -51,62 +60,151 @@ export function PublicMenuPromoCarousel({
   useEffect(() => {
     let alive = true;
     const load = async () => {
-      const { data, error } = await getSupabaseClient().rpc('get_public_menu_promo_banners', { p_slug: slug });
-      if (!alive || error || !Array.isArray(data)) return;
-      const rows = data.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
-      setBanners(rows.map((row): PublicPromoBanner => ({
-        id: String(row.id || ''),
-        imageUrl: String(row.imageUrl || ''),
-        zoom: Math.min(2.5, Math.max(1, Number(row.zoom) || 1)),
-        positionX: Math.min(100, Math.max(0, Number(row.positionX) || 50)),
-        positionY: Math.min(100, Math.max(0, Number(row.positionY) || 50)),
-        clickAction: row.clickAction === 'product' || row.clickAction === 'combo' ? row.clickAction : 'none',
-        targetId: typeof row.targetId === 'string' ? row.targetId : null,
-        sortOrder: Number(row.sortOrder) || 0,
-        displayIntervalSeconds: INTERVALS.includes(Number(row.displayIntervalSeconds)) ? Number(row.displayIntervalSeconds) : 5,
-      })).filter((item) => item.imageUrl).sort((a, b) => a.sortOrder - b.sortOrder));
+      try {
+        const { data, error } = await getSupabaseClient().rpc('get_public_menu_promo_banners', { p_slug: slug });
+        if (!alive || error || !Array.isArray(data)) return;
+        const rows = data.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'));
+        setBanners(rows.map((row): PublicPromoBanner => ({
+          id: String(row.id || ''),
+          imageUrl: String(row.imageUrl || ''),
+          zoom: Math.min(2.5, Math.max(1, Number(row.zoom) || 1)),
+          positionX: Math.min(100, Math.max(0, Number(row.positionX) || 50)),
+          positionY: Math.min(100, Math.max(0, Number(row.positionY) || 50)),
+          clickAction: row.clickAction === 'product' || row.clickAction === 'combo' ? row.clickAction : 'none',
+          targetId: typeof row.targetId === 'string' ? row.targetId : null,
+          sortOrder: Number(row.sortOrder) || 0,
+          displayIntervalSeconds: INTERVALS.includes(Number(row.displayIntervalSeconds)) ? Number(row.displayIntervalSeconds) : 5,
+        })).filter((item) => item.imageUrl).sort((a, b) => a.sortOrder - b.sortOrder));
+      } catch {
+        // Ignora falha silenciosa de banners promocionais
+      }
     };
     void load();
     return () => { alive = false; };
   }, [slug]);
 
-  useEffect(() => {
-    if (banners.length < 2) return;
-    const interval = banners[active]?.displayIntervalSeconds ?? 5;
-    const timer = window.setTimeout(() => setActive((current) => (current + 1) % banners.length), interval * 1000);
-    return () => window.clearTimeout(timer);
-  }, [banners, active]);
-
-  if (!banners.length) return null;
-  const current = banners[active];
-  const activate = () => {
-    if (!current.targetId) return;
-    if (current.clickAction === 'product') {
-      const product = products.find((item) => item.id === current.targetId);
-      if (product) onSelectProduct(product);
-    } else if (current.clickAction === 'combo') {
-      const combo = combos.find((item) => item.id === current.targetId);
-      if (combo) onSelectCombo(combo);
+  const slides: PublicPromoBanner[] = useMemo(() => {
+    if (banners.length > 0) return banners;
+    if (fallbackBannerUrl) {
+      return [
+        {
+          id: 'store-banner-fallback',
+          imageUrl: fallbackBannerUrl,
+          zoom: 1,
+          positionX: 50,
+          positionY: 50,
+          clickAction: 'none',
+          targetId: null,
+          sortOrder: 0,
+          displayIntervalSeconds: 6,
+        },
+      ];
     }
+    return [];
+  }, [banners, fallbackBannerUrl]);
+
+  useEffect(() => {
+    if (active >= slides.length && slides.length > 0) {
+      setActive(0);
+    }
+  }, [slides.length, active]);
+
+  useEffect(() => {
+    if (slides.length < 2) return;
+    const interval = slides[active]?.displayIntervalSeconds ?? 5;
+    const timer = window.setTimeout(() => setActive((current) => (current + 1) % slides.length), interval * 1000);
+    return () => window.clearTimeout(timer);
+  }, [slides, active]);
+
+  if (!slides.length) return null;
+  const safeIndex = active < slides.length ? active : 0;
+  const current = slides[safeIndex];
+  const activate = () => {
+    if (current.targetId) {
+      if (current.clickAction === 'product') {
+        const product = products.find((item) => item.id === current.targetId);
+        if (product) {
+          onSelectProduct(product);
+          return;
+        }
+      } else if (current.clickAction === 'combo') {
+        const combo = combos.find((item) => item.id === current.targetId);
+        if (combo) {
+          onSelectCombo(combo);
+          return;
+        }
+      }
+    }
+    onViewOffers?.();
   };
+
   return (
-    <section aria-label="Ofertas e promoções" data-testid="menu-promo-carousel" className="space-y-2.5">
-      <div className="flex items-center justify-between px-0.5">
-        <h2 className="text-xs sm:text-sm font-bold tracking-wide text-white">Ofertas especiais</h2>
-        {banners.length > 1 && <span className="text-[10px] font-mono text-[#9CA3AF]">{String(active + 1).padStart(2, '0')} / {String(banners.length).padStart(2, '0')}</span>}
-      </div>
-      <div className="relative overflow-hidden rounded-xl border border-[#262B38] bg-[#14171F] aspect-[16/5] min-h-[86px] max-h-[156px]" onTouchStart={(event) => { touchStartX.current = event.touches[0]?.clientX ?? null; }} onTouchEnd={(event) => { const start = touchStartX.current; const end = event.changedTouches[0]?.clientX; touchStartX.current = null; if (start === null || end === undefined || banners.length < 2) return; const delta = end - start; if (Math.abs(delta) < 35) return; setActive((currentIndex) => (currentIndex + (delta < 0 ? 1 : banners.length - 1)) % banners.length); }}>
-        <button type="button" onClick={activate} disabled={current.clickAction === 'none' || !current.targetId} aria-label={current.clickAction === 'none' ? 'Banner informativo' : 'Abrir oferta'} className={`absolute inset-0 w-full h-full ${current.clickAction !== 'none' && current.targetId ? 'cursor-pointer' : 'cursor-default'}`}>
-          <img src={current.imageUrl} alt="Banner promocional" loading="lazy" className="w-full h-full object-cover" style={{ transform: `scale(${current.zoom})`, objectPosition: `${current.positionX}% ${current.positionY}%` }} />
-        </button>
-        {banners.length > 1 && <>
-          <button type="button" aria-label="Banner anterior" onClick={() => setActive((active - 1 + banners.length) % banners.length)} className="absolute left-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center"><ChevronLeft className="w-4 h-4" /></button>
-          <button type="button" aria-label="Próximo banner" onClick={() => setActive((active + 1) % banners.length)} className="absolute right-2 top-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center"><ChevronRight className="w-4 h-4" /></button>
+    <section aria-label="Ofertas e promoções" data-testid="menu-promo-carousel" className="space-y-2">
+      <div
+        className={`relative overflow-hidden rounded-2xl border aspect-[16/7.2] sm:aspect-[16/5.4] min-h-[136px] sm:min-h-[168px] max-h-[220px] ${
+          isDark
+            ? 'border-[#242936] bg-[#14171F] shadow-[0_8px_24px_rgba(0,0,0,0.34)]'
+            : 'border-[#E6E9F2] bg-white shadow-[0_6px_20px_rgba(17,24,39,0.08)]'
+        }`}
+        onTouchStart={(event) => { touchStartX.current = event.touches[0]?.clientX ?? null; }}
+        onTouchEnd={(event) => {
+          const start = touchStartX.current;
+          const end = event.changedTouches[0]?.clientX;
+          touchStartX.current = null;
+          if (start === null || end === undefined || slides.length < 2) return;
+          const delta = end - start;
+          if (Math.abs(delta) < 35) return;
+          setActive((currentIndex) => (currentIndex + (delta < 0 ? 1 : slides.length - 1)) % slides.length);
+        }}
+      >
+        <img
+          src={current.imageUrl}
+          alt={storeName ? `Oferta de ${storeName}` : 'Banner promocional'}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          className="w-full h-full object-cover"
+          style={{ transform: `scale(${current.zoom})`, objectPosition: `${current.positionX}% ${current.positionY}%` }}
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent"
+        />
+
+        <div className="absolute inset-x-3 bottom-3 flex items-center justify-center sm:justify-start">
+          <button
+            type="button"
+            onClick={activate}
+            className="min-h-[34px] px-4 rounded-full bg-[#F5B900] hover:bg-[#FFC928] text-[#111827] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-colors"
+          >
+            <span>Ver ofertas</span>
+            <ChevronRight className="w-3.5 h-3.5 stroke-[2.6]" aria-hidden="true" />
+          </button>
+        </div>
+
+        {slides.length > 1 && <>
+          <button type="button" aria-label="Banner anterior" onClick={() => setActive((safeIndex - 1 + slides.length) % slides.length)} className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"><ChevronLeft className="w-4 h-4" /></button>
+          <button type="button" aria-label="Próximo banner" onClick={() => setActive((safeIndex + 1) % slides.length)} className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center cursor-pointer transition-colors"><ChevronRight className="w-4 h-4" /></button>
         </>}
       </div>
-      {banners.length > 1 && <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Selecionar promoção">
-        {banners.map((banner, index) => <button key={banner.id} type="button" role="tab" aria-selected={index === active} aria-label={`Mostrar banner ${index + 1}`} onClick={() => setActive(index)} className={`h-1.5 rounded-full transition-all ${index === active ? 'w-5 bg-[#F5B900]' : 'w-1.5 bg-[#596171]'}`} />)}
-      </div>}
+      <div className="flex items-center justify-center gap-1.5" role="tablist" aria-label="Selecionar promoção">
+        {slides.map((banner, index) => (
+          <button
+            key={banner.id}
+            type="button"
+            role="tab"
+            aria-selected={index === safeIndex}
+            aria-label={`Mostrar banner ${index + 1}`}
+            onClick={() => setActive(index)}
+            className={`h-2 rounded-full transition-all cursor-pointer ${
+              index === safeIndex
+                ? 'w-5 bg-[#F5B900]'
+                : isDark
+                  ? 'w-2 bg-[#4B5563]'
+                  : 'w-2 bg-[#CBD5E1]'
+            }`}
+          />
+        ))}
+      </div>
     </section>
   );
 }
@@ -119,9 +217,19 @@ export function DigitalMenuPromoManager({ workspaceId }: { workspaceId: string }
   const [message, setMessage] = useState('');
   const [products, setProducts] = useState<Array<{id:string;name:string}>>([]);
   const [combos, setCombos] = useState<Array<{id:string;name:string}>>([]);
-  const supabase = useMemo(() => getSupabaseClient(), []);
+  const supabase = useMemo(() => {
+    try {
+      return getSupabaseClient();
+    } catch {
+      return null;
+    }
+  }, []);
 
   const refresh = async () => {
+    if (!supabase || isDemoSandboxActive()) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     const [productResult, comboResult] = await Promise.all([
       supabase.from('products').select('id,name').eq('tenant_id', workspaceId).eq('active', true).order('name'),
@@ -141,6 +249,7 @@ export function DigitalMenuPromoManager({ workspaceId }: { workspaceId: string }
   useEffect(() => { void refresh(); }, [workspaceId]);
 
   const save = async (banner: PromoBanner) => {
+    if (!supabase) return;
     const { error } = await supabase.from('digital_menu_promo_banners').upsert({
       id: banner.id, tenant_id: workspaceId, sort_order: banner.sort_order,
       image_url: banner.image_url, image_path: banner.image_path, is_active: banner.is_active,
@@ -189,6 +298,7 @@ export function DigitalMenuPromoManager({ workspaceId }: { workspaceId: string }
   };
 
   const remove = async (banner: PromoBanner) => {
+    if (!supabase) return;
     setBusy(banner.sort_order); setMessage('');
     try {
       const { error } = await supabase.from('digital_menu_promo_banners').delete().eq('id', banner.id).eq('tenant_id', workspaceId);
@@ -202,7 +312,7 @@ export function DigitalMenuPromoManager({ workspaceId }: { workspaceId: string }
   const targets = (kind: PromoAction) => kind === 'product' ? products : combos;
   return <section className="rounded-2xl border border-[#E5E7EB] bg-white p-4 sm:p-5 space-y-4">
     <div className="flex items-start justify-between gap-3"><div><h3 className="text-sm font-bold text-[#111827]">Banners promocionais</h3><p className="text-xs text-[#6B7280] mt-1">Até 3 imagens horizontais entre a busca e as categorias do cardápio público.</p></div><span className="text-[10px] font-semibold rounded-full bg-[#FEF3C7] text-[#92400E] px-2.5 py-1">Até 3</span></div>
-    <div className="max-w-xs space-y-1"><label className="text-xs font-semibold text-[#374151]">Troca automática</label><select value={interval} onChange={async (e) => { const value = Number(e.target.value); setInterval(value); setBusy(0); setMessage(''); const { error } = await supabase.from('digital_menu_promo_banners').update({ display_interval_seconds: value, updated_at: new Date().toISOString() }).eq('tenant_id', workspaceId); if (error) setMessage(error.message); else { await refresh(); setMessage('Intervalo atualizado.'); } setBusy(null); }} className="w-full min-h-[40px] rounded-xl border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]">{INTERVALS.map((value) => <option key={value} value={value}>{value} segundos</option>)}</select></div>
+    <div className="max-w-xs space-y-1"><label className="text-xs font-semibold text-[#374151]">Troca automática</label><select value={interval} onChange={async (e) => { const value = Number(e.target.value); setInterval(value); if (!supabase || isDemoSandboxActive()) return; setBusy(0); setMessage(''); const { error } = await supabase.from('digital_menu_promo_banners').update({ display_interval_seconds: value, updated_at: new Date().toISOString() }).eq('tenant_id', workspaceId); if (error) setMessage(error.message); else { await refresh(); setMessage('Intervalo atualizado.'); } setBusy(null); }} className="w-full min-h-[40px] rounded-xl border border-[#E5E7EB] bg-white px-3 text-sm text-[#111827]">{INTERVALS.map((value) => <option key={value} value={value}>{value} segundos</option>)}</select></div>
     {loading ? <div className="py-6 text-center text-xs text-[#6B7280]"><Loader2 className="w-4 h-4 animate-spin inline mr-2" />Carregando banners...</div> : <div className="grid grid-cols-1 gap-4">
       {[1,2,3].map((slot) => {
         const banner = banners.find((item) => item.sort_order === slot);

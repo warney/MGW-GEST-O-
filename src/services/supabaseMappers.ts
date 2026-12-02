@@ -108,6 +108,7 @@ import {
   normalizeDeliveryGeoText,
 } from '../utils/deliveryRegions';
 import { calculateSaleTotal, DEFAULT_SHOP_TIMEZONE, roundCurrency } from '../utils/finance';
+import { normalizeDigitalMenuHomeSectionsOrder } from '../utils/menuPresentation';
 import {
   formatOrderNumber,
   normalizePixKeyInput,
@@ -283,6 +284,7 @@ export interface SupabaseDigitalMenuSettingsRow {
   logo_path?: string | null;
   banner_url?: string | null;
   banner_path?: string | null;
+  home_sections_order?: unknown;
   delivery_fee: number | string;
   minimum_order_amount: number | string;
   accepts_delivery: boolean;
@@ -1435,6 +1437,7 @@ export function mapDigitalMenuSettingsRow(
     logoPath: typeof row.logo_path === 'string' ? row.logo_path : '',
     bannerUrl: typeof row.banner_url === 'string' ? row.banner_url : '',
     bannerPath: typeof row.banner_path === 'string' ? row.banner_path : '',
+    homeSectionsOrder: normalizeDigitalMenuHomeSectionsOrder(row.home_sections_order),
     deliveryFee: roundCurrency(Math.max(0, Number(row.delivery_fee) || 0)),
     minimumOrderAmount: roundCurrency(Math.max(0, Number(row.minimum_order_amount) || 0)),
     acceptsDelivery: row.accepts_delivery !== false,
@@ -1463,6 +1466,7 @@ export function buildDigitalMenuSettingsPayloadForSupabase(
   logo_path: string;
   banner_url: string;
   banner_path: string;
+  home_sections_order: ReturnType<typeof normalizeDigitalMenuHomeSectionsOrder>;
 } {
   const storeName = input.storeName.trim().slice(0, 80);
   if (!storeName) {
@@ -1495,6 +1499,7 @@ export function buildDigitalMenuSettingsPayloadForSupabase(
     logo_path: (input.logoPath || '').trim(),
     banner_url: (input.bannerUrl || '').trim(),
     banner_path: (input.bannerPath || '').trim(),
+    home_sections_order: normalizeDigitalMenuHomeSectionsOrder(input.homeSectionsOrder),
   };
 }
 
@@ -1704,6 +1709,9 @@ export function mapPublicDigitalMenuRpcResponse(raw: unknown): PublicDigitalMenu
     minimumOrderAmount: roundCurrency(Math.max(0, Number(st.minimumOrderAmount) || 0)),
     acceptsDelivery: st.acceptsDelivery !== false,
     acceptsPickup: st.acceptsPickup !== false,
+    homeSectionsOrder: normalizeDigitalMenuHomeSectionsOrder(
+      st.homeSectionsOrder ?? st.home_sections_order,
+    ),
     timezone:
       typeof st.timezone === 'string' && st.timezone.trim()
         ? st.timezone.trim()

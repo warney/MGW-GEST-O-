@@ -67,11 +67,14 @@ if (!self.define) {
     });
   };
 }
-define(['./workbox-0b00046f'], (function (workbox) { 'use strict';
+define(['./workbox-266c7f0d'], (function (workbox) { 'use strict';
 
   importScripts("/sw-notifications.js");
-  self.skipWaiting();
-  workbox.clientsClaim();
+  self.addEventListener('message', event => {
+    if (event.data && event.data.type === 'SKIP_WAITING') {
+      self.skipWaiting();
+    }
+  });
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",
     plugins: [new workbox.ExpirationPlugin({

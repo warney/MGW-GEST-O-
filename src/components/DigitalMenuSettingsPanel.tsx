@@ -1,21 +1,32 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   Check,
   Copy,
   ExternalLink,
   Globe,
+  ListOrdered,
   Loader2,
   MapPin,
+  RotateCcw,
   Save,
   Store,
 } from 'lucide-react';
 import { deleteTenantMenuImage } from '../services/storageService';
 import type {
+  DigitalMenuHomeSectionKey,
   DigitalMenuSettings,
   DigitalMenuSettingsInput,
 } from '../types/finance';
 import { formatCurrencyBRL } from '../utils/finance';
+import {
+  DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER,
+  DIGITAL_MENU_HOME_SECTION_META,
+  moveDigitalMenuHomeSection,
+  normalizeDigitalMenuHomeSectionsOrder,
+} from '../utils/menuPresentation';
 import {
   formatDigitalMenuSaveErrorMessage,
   normalizePixKeyInput,
@@ -63,6 +74,9 @@ export function DigitalMenuSettingsPanel({
   const [logoPath, setLogoPath] = useState(settings.logoPath || '');
   const [bannerUrl, setBannerUrl] = useState(settings.bannerUrl || '');
   const [bannerPath, setBannerPath] = useState(settings.bannerPath || '');
+  const [homeSectionsOrder, setHomeSectionsOrder] = useState<DigitalMenuHomeSectionKey[]>(() =>
+    normalizeDigitalMenuHomeSectionsOrder(settings.homeSectionsOrder),
+  );
 
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
@@ -89,7 +103,11 @@ export function DigitalMenuSettingsPanel({
     setLogoPath(settings.logoPath || '');
     setBannerUrl(settings.bannerUrl || '');
     setBannerPath(settings.bannerPath || '');
+    setHomeSectionsOrder(normalizeDigitalMenuHomeSectionsOrder(settings.homeSectionsOrder));
   }, [settings]);
+
+  const isDefaultSectionsOrder =
+    homeSectionsOrder.join(',') === DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER.join(',');
 
   const normalizedSlug = useMemo(
     () => sanitizeMenuSlug(slug || storeName || settings.slug, settings.slug),
@@ -190,6 +208,7 @@ export function DigitalMenuSettingsPanel({
         logoPath,
         bannerUrl,
         bannerPath,
+        homeSectionsOrder,
       });
 
       if (previousSavedLogoPath && previousSavedLogoPath !== logoPath) {
@@ -478,6 +497,116 @@ export function DigitalMenuSettingsPanel({
         </div>
 
         <DigitalMenuPromoManager workspaceId={effectiveWorkspaceId} />
+
+        {/* Manual ordering of Digital Menu home sections */}
+        <div
+          data-testid="digital-menu-sections-order-editor"
+          className="pt-4 border-t border-[#E5E7EB] space-y-3"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[#111827] flex items-center gap-2">
+                <ListOrdered className="w-4 h-4 text-[#EAB308]" aria-hidden="true" />
+                Organização das seções do Cardápio Digital
+              </h3>
+              <p className="text-xs text-[#6B7280] mt-1">
+                Defina a posição vertical das seções exibidas abaixo do banner promocional no cardápio público.
+              </p>
+            </div>
+
+            {!isDefaultSectionsOrder && (
+              <button
+                type="button"
+                data-testid="reset-sections-order-btn"
+                onClick={() =>
+                  setHomeSectionsOrder([...DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER])
+                }
+                disabled={isSaving}
+                className="min-h-[34px] px-3 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#EAB308]/60 text-xs font-semibold text-[#374151] inline-flex items-center gap-1.5 cursor-pointer transition-colors shrink-0 self-start"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-[#EAB308]" aria-hidden="true" />
+                <span>Restaurar padrão</span>
+              </button>
+            )}
+          </div>
+
+          <ol className="space-y-2" aria-label="Ordem das seções da página inicial do cardápio">
+            {homeSectionsOrder.map((sectionKey, index) => {
+              const meta = DIGITAL_MENU_HOME_SECTION_META[sectionKey];
+              const isFirst = index === 0;
+              const isLast = index === homeSectionsOrder.length - 1;
+              return (
+                <li
+                  key={sectionKey}
+                  data-testid={`home-section-order-item-${sectionKey}`}
+                  className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#F9FAFB] border border-[#E5E7EB]"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span
+                      className={`w-7 h-7 rounded-lg text-xs font-extrabold font-mono flex items-center justify-center shrink-0 mt-0.5 ${
+                        isFirst
+                          ? 'bg-[#EAB308] text-[#111827]'
+                          : 'bg-[#FFFFFF] border border-[#E5E7EB] text-[#4B5563]'
+                      }`}
+                    >
+                      {index + 1}º
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[#111827]">
+                          {meta.title}
+                        </span>
+                        {isFirst && (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FEF3C7] border border-[#FDE68A] text-[10px] font-bold text-[#92400E]">
+                            Logo abaixo do banner promocional
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#6B7280] mt-0.5">{meta.description}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`move-section-up-${sectionKey}`}
+                      aria-label={`Mover ${meta.title} para cima`}
+                      disabled={isFirst || isSaving}
+                      onClick={() =>
+                        setHomeSectionsOrder((prev) =>
+                          moveDigitalMenuHomeSection(prev, sectionKey, 'up'),
+                        )
+                      }
+                      className="min-h-[34px] px-2.5 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#EAB308]/60 text-xs font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">Subir</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`move-section-down-${sectionKey}`}
+                      aria-label={`Mover ${meta.title} para baixo`}
+                      disabled={isLast || isSaving}
+                      onClick={() =>
+                        setHomeSectionsOrder((prev) =>
+                          moveDigitalMenuHomeSection(prev, sectionKey, 'down'),
+                        )
+                      }
+                      className="min-h-[34px] px-2.5 rounded-lg border border-[#E5E7EB] bg-[#FFFFFF] hover:border-[#EAB308]/60 text-xs font-semibold text-[#111827] inline-flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">Descer</span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+
+          <p className="text-[11px] text-[#6B7280]">
+            Se alguma seção não tiver itens ativos no momento (ex.: nenhum histórico de compras para &ldquo;Peça de novo&rdquo;), ela permanece oculta automaticamente sem deixar espaços vazios.
+          </p>
+        </div>
 
         <div className="pt-4 border-t border-[#E5E7EB]">
           <h3 className="text-sm font-semibold text-[#111827]">Contato e funcionamento</h3>

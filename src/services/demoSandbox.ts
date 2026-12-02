@@ -37,6 +37,8 @@ import type {
   PublicCatalogProduct,
   PublicDeliveryRegion,
   PublicDigitalMenuPayload,
+  PublicMenuMerchandisingItem,
+  PublicMenuMerchandisingPayload,
   PublicOrderTrackingRecord,
   SaleInput,
   SaleRecord,
@@ -148,6 +150,7 @@ import {
   validateCheckoutPayload,
   validateOrderStatusTransition,
 } from '../utils/onlineOrders';
+import { normalizeDigitalMenuHomeSectionsOrder } from '../utils/menuPresentation';
 
 const DEMO_FLAG_KEY = 'mgw_demo_sandbox_enabled';
 const DEMO_STORE_KEY = 'mgw_demo_sandbox_state_v1';
@@ -634,6 +637,7 @@ export const demoMutations = {
         ...input,
         pixKey: normalizePixKeyInput(input.pixKey || ''),
         slug: sanitizeMenuSlug(input.slug, 'mgw_lanches'),
+        homeSectionsOrder: normalizeDigitalMenuHomeSectionsOrder(input.homeSectionsOrder),
         updatedAtMs: Date.now(),
       },
     });
@@ -1010,6 +1014,9 @@ export const demoMutations = {
       found: true,
       store: {
         ...st.digitalMenu,
+        homeSectionsOrder: normalizeDigitalMenuHomeSectionsOrder(
+          st.digitalMenu.homeSectionsOrder,
+        ),
         timezone: st.settings.timezone || DEFAULT_SHOP_TIMEZONE,
         businessSegment: segment,
       },
@@ -1027,6 +1034,93 @@ export const demoMutations = {
       },
       deliveryRegions,
     };
+  },
+  fetchPublicMenuMerchandising(
+    slug?: string,
+    trackingToken?: string | null,
+    customerPhone?: string | null,
+  ): PublicMenuMerchandisingPayload {
+    const st = readDemoState();
+    const reqSlug = slug ? sanitizeMenuSlug(slug, '') : '';
+    if (
+      !st.digitalMenu.isActive ||
+      (reqSlug && reqSlug !== st.digitalMenu.slug && reqSlug !== 'mgw_lanches')
+    ) {
+      return { customerItems: [], bestSellers: [] };
+    }
+
+    const activeProductIds = new Set(
+      st.products.filter((p) => p.active).map((p) => p.id),
+    );
+    const activeComboIds = new Set(
+      st.combos.filter((c) => c.active).map((c) => c.id),
+    );
+    const aggMap = new Map<string, { kind: 'product' | 'combo'; refId: string; unitsSold: number }>();
+
+    for (const sale of st.sales) {
+      if (sale.status === 'cancelled' || sale.status === 'refunded' || sale.refundedAtMs) {
+        continue;
+      }
+      for (const item of sale.items || []) {
+        if (item.kind !== 'product' && item.kind !== 'combo') continue;
+        if (item.kind === 'product' && !activeProductIds.has(item.refId)) continue;
+        if (item.kind === 'combo' && !activeComboIds.has(item.refId)) continue;
+        const qty = Math.max(0, Number(item.quantity) || 0);
+        if (qty <= 0) continue;
+        const mapKey = `${item.kind}:${item.refId}`;
+        const prev = aggMap.get(mapKey);
+        if (prev) {
+          prev.unitsSold += qty;
+        } else {
+          aggMap.set(mapKey, { kind: item.kind, refId: item.refId, unitsSold: qty });
+        }
+      }
+    }
+
+    const bestSellers: PublicMenuMerchandisingItem[] = Array.from(aggMap.values())
+      .sort((a, b) => b.unitsSold - a.unitsSold)
+      .slice(0, 5)
+      .map((entry) => ({
+        kind: entry.kind,
+        refId: entry.refId,
+        quantity: 1,
+        unitsSold: entry.unitsSold,
+      }));
+
+    const cleanPhone = String(customerPhone || '').replace(/\D+/g, '');
+    const customerItems: PublicMenuMerchandisingItem[] = [];
+    if (trackingToken && cleanPhone) {
+      const seenKeys = new Set<string>();
+      const completedOrders = st.orders
+        .filter(
+          (o) =>
+            o.status === 'completed' &&
+            o.customerPhone.replace(/\D+/g, '') === cleanPhone,
+        )
+        .sort((a, b) => (b.completedAtMs ?? b.updatedAtMs) - (a.completedAtMs ?? a.updatedAtMs));
+
+      for (const order of completedOrders) {
+        for (const it of order.items) {
+          if (it.itemKind === 'product' && !activeProductIds.has(it.refId)) continue;
+          if (it.itemKind === 'combo' && !activeComboIds.has(it.refId)) continue;
+          const k = `${it.itemKind}:${it.refId}:${it.conversionSource ?? 'base'}:${it.packagingConversionId ?? ''}`;
+          if (seenKeys.has(k)) continue;
+          seenKeys.add(k);
+          customerItems.push({
+            kind: it.itemKind,
+            refId: it.refId,
+            quantity: it.quantity,
+            selectedAddons: it.selectedAddons,
+            conversionSource: it.conversionSource ?? 'base',
+            packagingConversionId: it.packagingConversionId ?? null,
+          });
+          if (customerItems.length >= 5) break;
+        }
+        if (customerItems.length >= 5) break;
+      }
+    }
+
+    return { customerItems, bestSellers };
   },
   async createPublicOrder(payload: CreatePublicOrderPayload): Promise<CreatePublicOrderResponse> {
     const st = readDemoState();

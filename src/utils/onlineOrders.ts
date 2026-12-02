@@ -27,6 +27,7 @@ import { formatStockQty, roundQty } from './inventory';
 import {
   buildCartLineKey,
   buildPublicProductSaleOptions,
+  DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER,
   type PublicProductSaleOption,
 } from './menuPresentation';
 
@@ -74,6 +75,7 @@ export const DEFAULT_DIGITAL_MENU_SETTINGS: DigitalMenuSettingsInput = {
   logoPath: '',
   bannerUrl: '',
   bannerPath: '',
+  homeSectionsOrder: [...DEFAULT_DIGITAL_MENU_HOME_SECTIONS_ORDER],
 };
 
 export function normalizePixKeyInput(raw: string): string {
