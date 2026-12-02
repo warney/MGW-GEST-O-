@@ -9,7 +9,7 @@ SET
   customer_name = left(btrim(coalesce(o.customer_name, s.customer_name, '')), 120),
   customer_address = left(btrim(coalesce(o.delivery_address, s.customer_address, '')), 200),
   customer_neighborhood = left(btrim(coalesce(o.delivery_neighborhood, s.customer_neighborhood, '')), 120),
-  customer_complement = left(btrim(coalesce(o.delivery_reference, s.customer_complement, '')), 160)
+  customer_complement = coalesce(s.customer_complement, '')
 FROM public.online_orders o
 WHERE s.sale_origin = 'online'
   AND s.online_order_id = o.id
@@ -194,7 +194,7 @@ BEGIN
         left(btrim(coalesce(v_order.delivery_address, '')), 200),
         '',
         left(btrim(coalesce(v_order.delivery_neighborhood, '')), 120),
-        left(btrim(coalesce(v_order.delivery_reference, '')), 160)
+        ''
       )
       RETURNING id INTO v_sale_id;
     ELSE
