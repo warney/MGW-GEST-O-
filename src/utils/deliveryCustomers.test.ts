@@ -396,7 +396,7 @@ test('3. Auto-identification by phone, purchase history exclusion of cancelled/r
 
   const joao = enriched.find((x) => x.customer.id === 'c1')!;
   assert.equal(joao.validOrdersCount, 3);
-  assert.equal(joao.cancelledOrdersCount, 3);
+  assert.equal(joao.cancelledOrdersCount, 2);
   assert.equal(joao.orders.length, 6); // histórico completo deduplicado, incluindo cancelados e em andamento
   assert.equal(joao.totalSpent, 150);
   assert.equal(joao.averageTicket, 50);
