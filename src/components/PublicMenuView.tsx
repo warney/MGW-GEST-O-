@@ -902,7 +902,10 @@ export function PublicMenuView({
     setCart((prev) => prev.filter((i) => buildCartLineKey(i) !== targetKey));
   }
 
-  function openItemInspector(item: InspectItemState) {
+  function openItemInspector(
+    item: InspectItemState,
+    previousAddons?: Array<{ groupId: string; options: Array<{ id: string }> }>,
+  ) {
     if (!item) return;
     const id = item.kind === 'combo' ? item.combo.id : item.product.id;
     let initialOptionKey = 'base';
@@ -913,11 +916,25 @@ export function PublicMenuView({
       item.kind === 'product'
         ? cart.find((c) => c.kind === 'product' && c.id === id)
         : cart.find((c) => c.kind === 'combo' && c.id === id);
+    const validPreviousSelections = item.kind === 'product'
+      ? (previousAddons ?? []).flatMap((selection) => {
+          const group = item.product.addonGroups?.find((candidate) => candidate.id === selection.groupId && candidate.active);
+          if (!group) return [];
+          const validIds = selection.options
+            .filter((option) => group.options.some((candidate) => candidate.id === option.id && candidate.active))
+            .map((option) => option.id);
+          return validIds.length > 0 ? [[selection.groupId, validIds] as const] : [];
+        })
+      : [];
     setCheckoutError(null);
     setModalQty(1);
     setModalSaleOptionKey(initialOptionKey);
     setModalNote(existing?.note ?? '');
-    setModalAddonSelections(Object.fromEntries((existing?.selectedAddons || []).map((s) => [s.groupId, s.optionIds])));
+    setModalAddonSelections(Object.fromEntries(
+      (existing?.selectedAddons || []).map((selection) => [selection.groupId, selection.optionIds]),
+    ).constructor === Object
+      ? Object.fromEntries((existing?.selectedAddons || []).map((selection) => [selection.groupId, selection.optionIds]))
+      : Object.fromEntries(validPreviousSelections));
     setInspectItem(item);
   }
 
@@ -2567,7 +2584,7 @@ export function PublicMenuView({
                     if (!item) return null;
                     return (
                       <button key={entry.kind + ':' + entry.refId} type="button"
-                        onClick={() => product ? openItemInspector({ kind: 'product', product }) : combo && openItemInspector({ kind: 'combo', combo })}
+                        onClick={() => product ? openItemInspector({ kind: 'product', product }, entry.selectedAddons) : combo && openItemInspector({ kind: 'combo', combo })}
                         className="w-[142px] min-w-[142px] snap-start overflow-hidden rounded-xl border border-[#292E3A] bg-[#14171F] text-left transition-colors hover:border-[#F5B900]/60"
                         aria-label={`Pedir novamente ${item.name}`}>
                         <div className="flex h-[76px] items-center justify-center bg-[#0E1117]">
