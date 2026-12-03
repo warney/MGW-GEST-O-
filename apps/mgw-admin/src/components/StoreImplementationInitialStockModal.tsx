@@ -28,6 +28,7 @@ import {
   isPendingMigrationError,
   updateStoreImplementationProductStockConfig,
   revalueStoreImplementationProductCost,
+  resetStoreImplementationProductStockCost,
   updateStoreImplementationStockStatus,
   upsertStoreImplementationPackagingConversion,
 } from '../services/adminApi';
@@ -426,6 +427,32 @@ export function StoreImplementationInitialStockModal({
     setPkgFactorRaw('');
     setPkgSalePriceRaw('');
     setPkgIsDefaultPurchase(true);
+  };
+
+  const handleResetProductCost = async () => {
+    if (!configProduct || isTerminal) return;
+    const confirmed = window.confirm(
+      `Zerar o custo acumulado de "${configProduct.name}"? A quantidade sera preservada e o valor estimado deste produto passara a R$ 0,00.`,
+    );
+    if (!confirmed) return;
+    setActionError(null);
+    setBusyKey('cost-reset');
+    try {
+      await resetStoreImplementationProductStockCost(
+        implementationId,
+        configProduct.id,
+        'Zeragem manual do custo acumulado solicitada no painel Admin.',
+      );
+      await loadInitialStock();
+      const msg = `Custo do estoque de "${configProduct.name}" zerado; quantidade preservada.`;
+      setFeedback(msg);
+      await onStockChanged(msg);
+      setConfigProduct(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao zerar custo do produto.');
+    } finally {
+      setBusyKey(null);
+    }
   };
 
   const handleSaveProductConfig = async (e: FormEvent) => {
@@ -1778,7 +1805,16 @@ export function StoreImplementationInitialStockModal({
                 </div>
               )}
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(busyKey) || !cfgTrackStock}
+                  onClick={() => void handleResetProductCost()}
+                  className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                  data-testid="reset-product-stock-cost-btn"
+                >
+                  {busyKey === 'cost-reset' ? 'Zerando custo...' : 'Zerar custo acumulado'}
+                </button>
                 <button
                   type="submit"
                   disabled={busyKey === 'config-save'}
