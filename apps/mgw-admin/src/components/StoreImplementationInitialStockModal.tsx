@@ -120,6 +120,7 @@ export function StoreImplementationInitialStockModal({
 
   // Pending review modal
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [costResetConfirmOpen, setCostResetConfirmOpen] = useState(false);
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
 
   const loadInitialStock = useCallback(async () => {
@@ -431,10 +432,6 @@ export function StoreImplementationInitialStockModal({
 
   const handleResetProductCost = async () => {
     if (!configProduct || isTerminal) return;
-    const confirmed = window.confirm(
-      `Zerar o custo acumulado de "${configProduct.name}"? A quantidade sera preservada e o valor estimado deste produto passara a R$ 0,00.`,
-    );
-    if (!confirmed) return;
     setActionError(null);
     setBusyKey('cost-reset');
     try {
@@ -1809,7 +1806,7 @@ export function StoreImplementationInitialStockModal({
                 <button
                   type="button"
                   disabled={Boolean(busyKey) || !cfgTrackStock}
-                  onClick={() => void handleResetProductCost()}
+                  onClick={() => setCostResetConfirmOpen(true)}
                   className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
                   data-testid="reset-product-stock-cost-btn"
                 >
@@ -1940,6 +1937,44 @@ export function StoreImplementationInitialStockModal({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {costResetConfirmOpen && configProduct && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-stock-cost-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 space-y-3 shadow-2xl">
+            <h3 id="reset-stock-cost-title" className="text-sm font-semibold text-slate-900">
+              Zerar custo acumulado?
+            </h3>
+            <p className="text-xs text-slate-600">
+              O custo de <strong>{configProduct.name}</strong> sera zerado. A quantidade atual permanece no estoque, mas o valor estimado deste produto passa a R$ 0,00. As proximas entradas voltarao a formar o custo medio.
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setCostResetConfirmOpen(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => {
+                  setCostResetConfirmOpen(false);
+                  void handleResetProductCost();
+                }}
+                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                Confirmar zeramento
+              </button>
             </div>
           </div>
         </div>
