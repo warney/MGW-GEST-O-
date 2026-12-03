@@ -2452,7 +2452,7 @@ export function PublicMenuView({
                                   openItemInspector({ kind: 'product', product })
                                 }
                                 aria-label={`Ver detalhes de ${product.name}`}
-                                className={`relative w-full aspect-[4/3] rounded-xl overflow-hidden ${tokens.mediaBox} flex items-center justify-center cursor-pointer transition-colors`}
+                                className={`relative w-full aspect-square rounded-xl overflow-hidden ${tokens.mediaBox} flex items-center justify-center cursor-pointer transition-colors`}
                               >
                                 {hasUsableImage(product.imageUrl) ? (
                                   <img
@@ -2461,11 +2461,7 @@ export function PublicMenuView({
                                     loading="lazy"
                                     referrerPolicy="no-referrer"
                                     onError={() => markImageBroken(product.imageUrl)}
-                                    className={`w-full h-full ${
-                                      isAdega || group.isBeverage
-                                        ? 'object-contain p-1.5'
-                                        : 'object-cover'
-                                    } group-hover:scale-105 transition-transform duration-200`}
+                                    className="w-full h-full object-contain transition-opacity duration-200"
                                   />
                                 ) : (
                                   <CategoryGlyph
