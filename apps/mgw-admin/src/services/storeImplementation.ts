@@ -379,6 +379,9 @@ export function getAllowedNextStatuses(
     if ((next === 'in_review' || next === 'completed') && !item.started_at) {
       return false;
     }
+    if (next === 'completed' && item.homologation_status !== 'approved') {
+      return false;
+    }
     return true;
   });
 }
@@ -616,26 +619,11 @@ export function canMarkStoreImplementationCompleted(
     };
   }
 
-  // When detailed Stage 03+ setup flags are explicitly provided, validate them as well
-  const hasExplicitSetupFlags =
-    item.configuration_checklist_completed !== undefined ||
-    item.categories_configured_count !== undefined ||
-    item.products_configured_count !== undefined ||
-    item.digital_menu_configured !== undefined;
-
-  if (hasExplicitSetupFlags) {
-    const hasChecklist = Boolean(item.configuration_checklist_completed);
-    const hasCategories = (item.categories_configured_count ?? 0) > 0;
-    const hasProducts = (item.products_configured_count ?? 0) > 0;
-    const hasMenu = Boolean(item.digital_menu_configured);
-
-    if (!hasChecklist || !hasCategories || !hasProducts || !hasMenu) {
-      return {
-        allowed: false,
-        reason:
-          'A implantação só pode ser marcada como concluída após a conclusão do processo real de configuração (dados, categorias, produtos e cardápio digital).',
-      };
-    }
+  if (item.homologation_status !== 'approved') {
+    return {
+      allowed: false,
+      reason: 'A implantação só pode ser concluída depois da homologação aprovada.',
+    };
   }
 
   return {
