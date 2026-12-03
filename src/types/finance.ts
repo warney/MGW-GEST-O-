@@ -1305,6 +1305,7 @@ export interface AdegaIntegratedProductInput {
   category: string;
   unitPrice: number;
   costPrice?: number;
+  revalueExistingStock?: boolean;
   saleUnit?: ProductSaleUnit;
   packageType?: ProductPackageType;
   unitsPerPackage?: number;

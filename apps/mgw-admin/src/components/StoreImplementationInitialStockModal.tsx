@@ -27,6 +27,8 @@ import {
   fetchStoreImplementationInitialStock,
   isPendingMigrationError,
   updateStoreImplementationProductStockConfig,
+  revalueStoreImplementationProductCost,
+  resetStoreImplementationProductStockCost,
   updateStoreImplementationStockStatus,
   upsertStoreImplementationPackagingConversion,
 } from '../services/adminApi';
@@ -109,6 +111,7 @@ export function StoreImplementationInitialStockModal({
   const [cfgMinStockRaw, setCfgMinStockRaw] = useState('0');
   const [cfgAllowNegative, setCfgAllowNegative] = useState(false);
   const [cfgCostPriceRaw, setCfgCostPriceRaw] = useState('0');
+  const [cfgRevalueExistingStock, setCfgRevalueExistingStock] = useState(false);
   const [pkgLabel, setPkgLabel] = useState('');
   const [pkgType, setPkgType] = useState('caixa');
   const [pkgFactorRaw, setPkgFactorRaw] = useState('');
@@ -117,6 +120,7 @@ export function StoreImplementationInitialStockModal({
 
   // Pending review modal
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
+  const [costResetConfirmOpen, setCostResetConfirmOpen] = useState(false);
   const [reviewNoteDraft, setReviewNoteDraft] = useState('');
 
   const loadInitialStock = useCallback(async () => {
@@ -418,11 +422,34 @@ export function StoreImplementationInitialStockModal({
     setCfgMinStockRaw(String(product.balance?.min_stock_qty ?? 0));
     setCfgAllowNegative(Boolean(product.balance?.allow_negative_stock));
     setCfgCostPriceRaw(String(product.cost_price ?? 0));
+    setCfgRevalueExistingStock(false);
     setPkgLabel('');
     setPkgType('caixa');
     setPkgFactorRaw('');
     setPkgSalePriceRaw('');
     setPkgIsDefaultPurchase(true);
+  };
+
+  const handleResetProductCost = async () => {
+    if (!configProduct || isTerminal) return;
+    setActionError(null);
+    setBusyKey('cost-reset');
+    try {
+      await resetStoreImplementationProductStockCost(
+        implementationId,
+        configProduct.id,
+        'Zeragem manual do custo acumulado solicitada no painel Admin.',
+      );
+      await loadInitialStock();
+      const msg = `Custo do estoque de "${configProduct.name}" zerado; quantidade preservada.`;
+      setFeedback(msg);
+      await onStockChanged(msg);
+      setConfigProduct(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Erro ao zerar custo do produto.');
+    } finally {
+      setBusyKey(null);
+    }
   };
 
   const handleSaveProductConfig = async (e: FormEvent) => {
@@ -450,6 +477,13 @@ export function StoreImplementationInitialStockModal({
         allow_negative_stock: cfgAllowNegative,
         cost_price: Math.round(costPrice * 100) / 100,
       });
+      if (cfgTrackStock && cfgRevalueExistingStock) {
+        await revalueStoreImplementationProductCost(
+          implementationId,
+          configProduct.id,
+          'Reavaliacao solicitada no painel Admin pelo custo de aquisicao cadastrado.',
+        );
+      }
       await loadInitialStock();
       setConfigProduct(null);
       const msg = `Configuração de estoque de "${configProduct.name}" atualizada.`;
@@ -1753,10 +1787,31 @@ export function StoreImplementationInitialStockModal({
                     />
                     <span>Permitir saldo negativo nas vendas deste produto</span>
                   </label>
+                  <label className="sm:col-span-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cfgRevalueExistingStock}
+                      onChange={(e) => setCfgRevalueExistingStock(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="block">Reavaliar o saldo atual pelo custo cadastrado</strong>
+                      Atualiza o custo médio de todo o saldo disponível sem alterar quantidades ou movimentações históricas.
+                    </span>
+                  </label>
                 </div>
               )}
 
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(busyKey) || !cfgTrackStock}
+                  onClick={() => setCostResetConfirmOpen(true)}
+                  className="rounded-lg border border-rose-200 bg-white px-3 py-1.5 font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+                  data-testid="reset-product-stock-cost-btn"
+                >
+                  {busyKey === 'cost-reset' ? 'Zerando custo...' : 'Zerar custo acumulado'}
+                </button>
                 <button
                   type="submit"
                   disabled={busyKey === 'config-save'}
@@ -1882,6 +1937,44 @@ export function StoreImplementationInitialStockModal({
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {costResetConfirmOpen && configProduct && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-900/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-stock-cost-title"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 space-y-3 shadow-2xl">
+            <h3 id="reset-stock-cost-title" className="text-sm font-semibold text-slate-900">
+              Zerar custo acumulado?
+            </h3>
+            <p className="text-xs text-slate-600">
+              O custo de <strong>{configProduct.name}</strong> sera zerado. A quantidade atual permanece no estoque, mas o valor estimado deste produto passa a R$ 0,00. As proximas entradas voltarao a formar o custo medio.
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setCostResetConfirmOpen(false)}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => {
+                  setCostResetConfirmOpen(false);
+                  void handleResetProductCost();
+                }}
+                className="rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              >
+                Confirmar zeramento
+              </button>
             </div>
           </div>
         </div>

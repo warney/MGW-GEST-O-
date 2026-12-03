@@ -1327,6 +1327,48 @@ export async function updateStoreImplementationProductStockConfig(
   });
 }
 
+export async function resetStoreImplementationProductStockCost(
+  implementationId: string,
+  productId: string,
+  reason: string,
+): Promise<{
+  revaluationId: string;
+  productId: string;
+  availableQty: number;
+  previousUnitCost: number;
+  newUnitCost: number;
+  previousStockValue: number;
+  newStockValue: number;
+  quantityChanged: false;
+}> {
+  return callRpc('admin_reset_store_implementation_product_cost', {
+    p_implementation_id: implementationId,
+    p_product_id: productId,
+    p_reason: reason,
+  });
+}
+
+export async function revalueStoreImplementationProductCost(
+  implementationId: string,
+  productId: string,
+  reason: string,
+): Promise<{
+  revaluationId: string;
+  productId: string;
+  availableQty: number;
+  previousUnitCost: number;
+  newUnitCost: number;
+  previousStockValue: number;
+  newStockValue: number;
+  quantityChanged: false;
+}> {
+  return callRpc('admin_revalue_store_implementation_product_cost', {
+    p_implementation_id: implementationId,
+    p_product_id: productId,
+    p_reason: reason,
+  });
+}
+
 export async function upsertStoreImplementationPackagingConversion(
   implementationId: string,
   payload: import('./storeInitialStock').PackagingConversionFormInput,

@@ -206,6 +206,38 @@ test('Cenário A: Lanchonete nunca acessa módulo de estoque e títulos/RBAC per
 
 // ==================== CENÁRIO B — SALDOS, CUSTO MÉDIO E ESTOQUE NEGATIVO ====================
 
+test('Cenário B: custo cadastrado é fallback apenas quando custo médio ainda é zero', () => {
+  const rows = buildProductInventoryRows(
+    [{
+      id: 'p-cost-fallback', ownerId: 'u1', name: 'Produto com saldo sem custo médio',
+      category: 'Bebidas', unitPrice: 20, costPrice: 8, countsAsXSalada: false,
+      active: true, trackStock: true, saleUnit: 'unidade', createdAtMs: 0, updatedAtMs: 0,
+    }],
+    [{
+      id: 'b-cost-fallback', tenantId: 't1', productId: 'p-cost-fallback',
+      availableQty: 10, reservedQty: 0, minStockQty: 0, averageUnitCost: 0,
+      lastCostPrice: 0, allowNegativeStock: false, createdAtMs: 0, updatedAtMs: 0,
+    }],
+  );
+  assert.equal(rows[0].averageUnitCost, 8);
+  assert.equal(rows[0].estimatedTotalValue, 80);
+
+  const weightedRows = buildProductInventoryRows(
+    [{
+      id: 'p-weighted', ownerId: 'u1', name: 'Produto com custo médio',
+      category: 'Bebidas', unitPrice: 20, costPrice: 12, countsAsXSalada: false,
+      active: true, trackStock: true, saleUnit: 'unidade', createdAtMs: 0, updatedAtMs: 0,
+    }],
+    [{
+      id: 'b-weighted', tenantId: 't1', productId: 'p-weighted',
+      availableQty: 10, reservedQty: 0, minStockQty: 0, averageUnitCost: 5,
+      lastCostPrice: 5, allowNegativeStock: false, createdAtMs: 0, updatedAtMs: 0,
+    }],
+  );
+  assert.equal(weightedRows[0].averageUnitCost, 5);
+  assert.equal(weightedRows[0].estimatedTotalValue, 50);
+});
+
 test('Cenário B: cálculo de custo médio ponderado, status de estoque e bloqueio de saldo negativo', () => {
   const first = computeWeightedAverageCost({
     currentQty: 0,

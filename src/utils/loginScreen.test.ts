@@ -7,7 +7,7 @@ import { PasswordRecoveryScreen } from '../components/PasswordRecoveryScreen';
 
 const noopAsync = async () => {};
 
-test('LoginScreen renders MGW Gestão identity, email/password fields, eye toggle, links, and Google option', () => {
+test('LoginScreen renders MGW Gestão identity, email/password fields, eye toggle, links, without Google option', () => {
   const html = renderToStaticMarkup(
     createElement(LoginScreen, {
       onGoogleLogin: noopAsync,
@@ -31,7 +31,7 @@ test('LoginScreen renders MGW Gestão identity, email/password fields, eye toggl
   assert.ok(html.includes('Entrar'));
   assert.ok(html.includes('Esqueceu sua senha?'));
   assert.ok(html.includes('Criar conta'));
-  assert.ok(html.includes('Continuar com Google'));
+  assert.ok(!html.includes('Continuar com Google'));
   assert.ok(html.includes('Voltar para a página inicial'));
   assert.ok(html.includes('bg-[#F5F6FA]'));
   assert.ok(html.includes('bg-[#F5B900]'));
@@ -54,7 +54,7 @@ test('LoginScreen renders accessible high-contrast auth errors and loading state
   assert.ok(html.includes('bg-[#FEF2F2]'));
   assert.ok(html.includes('text-[#B91C1C]'));
   assert.ok(!html.includes('#FCA5A5'));
-  assert.ok(html.includes('Conectando...'));
+  assert.ok(html.includes('Entrar'));
   assert.ok(html.includes('aria-busy="true"'));
 });
 

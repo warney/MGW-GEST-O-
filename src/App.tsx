@@ -44,6 +44,7 @@ import {
   reassignDeliveryCourier,
   receiveInventoryPurchaseItems,
   recordInventoryMovement,
+  resetInventoryProductStockCost,
   reorderProductCategories,
   requestPasswordReset,
   respondDeliveryDispatch,
@@ -1631,6 +1632,12 @@ export default function App() {
     showToast('Regras gerais de entrega salvas com sucesso.');
   }
 
+  async function handleResetInventoryProductStockCost(productId: string): Promise<void> {
+    if (!dataContext) throw new Error('Sessão não inicializada.');
+    await resetInventoryProductStockCost(dataContext, productId);
+    showToast('Custo do estoque zerado. As quantidades foram preservadas.');
+  }
+
   async function handleRecordInventoryMovement(
     input: RecordInventoryMovementInput,
   ): Promise<{ movementId: string; newBalance: number }> {
@@ -2677,6 +2684,7 @@ export default function App() {
                 canWriteCatalog ? handleSaveAdegaIntegratedProduct : undefined
               }
               onRecordMovement={handleRecordInventoryMovement}
+              onResetProductStockCost={handleResetInventoryProductStockCost}
               onSaveProductConfig={handleSaveInventoryProductConfig}
               onSavePackagingConversion={handleSaveInventoryPackagingConversion}
               onDeletePackagingConversion={handleDeleteInventoryPackagingConversion}

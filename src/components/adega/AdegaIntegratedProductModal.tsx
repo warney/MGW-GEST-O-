@@ -139,6 +139,7 @@ export function AdegaIntegratedProductModal({
   // Configuracoes avancadas
   const [showAdvancedInCreate, setShowAdvancedInCreate] = useState(false);
   const [costPrice, setCostPrice] = useState('');
+  const [revalueExistingStock, setRevalueExistingStock] = useState(false);
   const [brand, setBrand] = useState('');
   const [barcode, setBarcode] = useState('');
   const [internalCode, setInternalCode] = useState('');
@@ -242,6 +243,7 @@ export function AdegaIntegratedProductModal({
           ? String(editingProduct.costPrice)
           : '',
       );
+      setRevalueExistingStock(false);
       setBrand(editingProduct.brand || '');
       setBarcode(editingProduct.barcode || '');
       setInternalCode(editingProduct.internalCode || '');
@@ -332,6 +334,7 @@ export function AdegaIntegratedProductModal({
       setCigaretteUnitsPerPackage('20');
       setShowAdvancedInCreate(false);
       setCostPrice('');
+      setRevalueExistingStock(false);
       setBrand('');
       setBarcode('');
       setInternalCode('');
@@ -633,6 +636,7 @@ export function AdegaIntegratedProductModal({
       category: cleanCategory,
       unitPrice: parsedUnitPrice,
       costPrice: parsedCost,
+      revalueExistingStock: isEditMode && revalueExistingStock,
       saleUnit: effectiveSaleUnit,
       packageType,
       unitsPerPackage: parsedUnitsPerPkg,
@@ -1284,6 +1288,18 @@ export function AdegaIntegratedProductModal({
                       className="mgw-input font-mono tabular-nums"
                     />
                   </div>
+                  <label className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-[#F0D98A] bg-[#FFF9E8] p-3 text-xs text-[#72510A] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={revalueExistingStock}
+                      onChange={(e) => setRevalueExistingStock(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="block">Reavaliar o estoque atual pelo novo custo</strong>
+                      Atualiza o custo médio de todo o saldo disponível. Use somente quando quiser corrigir/reavaliar o valor do estoque existente; a quantidade e o histórico de entradas e saídas não serão alterados.
+                    </span>
+                  </label>
                   <div className="space-y-1">
                     <label
                       htmlFor="adega-edit-brand"
