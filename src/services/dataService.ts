@@ -3869,11 +3869,25 @@ export async function saveAdegaIntegratedProduct(
   if (error) {
     throw new Error(mapProductMutationErrorMessage(error));
   }
-  notifyTenantRefresh(ctx.tenant.tenantId);
 
   const res = (data ?? {}) as Record<string, unknown>;
+  const savedProductId = String(res.productId || input.productId || '');
+  if (input.revalueExistingStock && savedProductId) {
+    const { error: revaluationError } = await supabase.rpc('inventory_revalue_product_cost', {
+      p_tenant_id: ctx.tenant.tenantId,
+      p_product_id: savedProductId,
+      p_new_unit_cost: roundCurrency(Math.max(0, Number(input.costPrice) || 0)),
+      p_reason: 'Reavaliacao solicitada na edicao do custo do produto.',
+    });
+    if (revaluationError) {
+      throw new Error(`Produto salvo, mas a reavaliacao do estoque falhou: ${revaluationError.message}`);
+    }
+  }
+  notifyTenantRefresh(ctx.tenant.tenantId);
+
+
   return {
-    productId: String(res.productId || input.productId || ''),
+    productId: savedProductId,
     categoryId: String(res.categoryId || ''),
     created: Boolean(res.created),
     trackStock: res.trackStock !== false,
