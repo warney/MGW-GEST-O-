@@ -401,8 +401,12 @@ export function buildProductInventoryRows(
     const availableQty = roundQty(balance?.availableQty ?? 0);
     const reservedQty = roundQty(balance?.reservedQty ?? 0);
     const minStockQty = roundQty(balance?.minStockQty ?? 0);
+    // Custo cadastrado serve como estimativa apenas quando ainda nao existe custo medio.
+    // Custos medios positivos continuam sendo a fonte contabil principal.
     const averageUnitCost = roundUnitCost(
-      balance?.averageUnitCost ?? product.costPrice ?? 0,
+      balance?.averageUnitCost && balance.averageUnitCost > 0
+        ? balance.averageUnitCost
+        : product.costPrice ?? 0,
     );
     const lastCostPrice = roundUnitCost(
       balance?.lastCostPrice ?? product.costPrice ?? 0,
