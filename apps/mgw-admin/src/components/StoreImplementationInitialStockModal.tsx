@@ -27,6 +27,7 @@ import {
   fetchStoreImplementationInitialStock,
   isPendingMigrationError,
   updateStoreImplementationProductStockConfig,
+  revalueStoreImplementationProductCost,
   updateStoreImplementationStockStatus,
   upsertStoreImplementationPackagingConversion,
 } from '../services/adminApi';
@@ -109,6 +110,7 @@ export function StoreImplementationInitialStockModal({
   const [cfgMinStockRaw, setCfgMinStockRaw] = useState('0');
   const [cfgAllowNegative, setCfgAllowNegative] = useState(false);
   const [cfgCostPriceRaw, setCfgCostPriceRaw] = useState('0');
+  const [cfgRevalueExistingStock, setCfgRevalueExistingStock] = useState(false);
   const [pkgLabel, setPkgLabel] = useState('');
   const [pkgType, setPkgType] = useState('caixa');
   const [pkgFactorRaw, setPkgFactorRaw] = useState('');
@@ -418,6 +420,7 @@ export function StoreImplementationInitialStockModal({
     setCfgMinStockRaw(String(product.balance?.min_stock_qty ?? 0));
     setCfgAllowNegative(Boolean(product.balance?.allow_negative_stock));
     setCfgCostPriceRaw(String(product.cost_price ?? 0));
+    setCfgRevalueExistingStock(false);
     setPkgLabel('');
     setPkgType('caixa');
     setPkgFactorRaw('');
@@ -450,6 +453,13 @@ export function StoreImplementationInitialStockModal({
         allow_negative_stock: cfgAllowNegative,
         cost_price: Math.round(costPrice * 100) / 100,
       });
+      if (cfgTrackStock && cfgRevalueExistingStock) {
+        await revalueStoreImplementationProductCost(
+          implementationId,
+          configProduct.id,
+          'Reavaliacao solicitada no painel Admin pelo custo de aquisicao cadastrado.',
+        );
+      }
       await loadInitialStock();
       setConfigProduct(null);
       const msg = `Configuração de estoque de "${configProduct.name}" atualizada.`;
@@ -1752,6 +1762,18 @@ export function StoreImplementationInitialStockModal({
                       onChange={(e) => setCfgAllowNegative(e.target.checked)}
                     />
                     <span>Permitir saldo negativo nas vendas deste produto</span>
+                  </label>
+                  <label className="sm:col-span-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={cfgRevalueExistingStock}
+                      onChange={(e) => setCfgRevalueExistingStock(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <strong className="block">Reavaliar o saldo atual pelo custo cadastrado</strong>
+                      Atualiza o custo médio de todo o saldo disponível sem alterar quantidades ou movimentações históricas.
+                    </span>
                   </label>
                 </div>
               )}
