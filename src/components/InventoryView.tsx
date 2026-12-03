@@ -439,7 +439,7 @@ export function InventoryView({
                 {formatCurrencyBRL(overview.totalEstimatedValue)}
               </p>
               <p className="text-[11px] text-[#778094] mt-1">
-                Calculado pelo custo médio ponderado
+                Custo médio ponderado; usa o custo cadastrado quando ainda não há custo médio.
               </p>
             </div>
 
