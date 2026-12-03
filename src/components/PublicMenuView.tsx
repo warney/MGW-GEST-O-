@@ -2452,7 +2452,7 @@ export function PublicMenuView({
                                   openItemInspector({ kind: 'product', product })
                                 }
                                 aria-label={`Ver detalhes de ${product.name}`}
-                                className={`relative w-full aspect-square rounded-xl overflow-hidden ${tokens.mediaBox} flex items-center justify-center cursor-pointer transition-colors`}
+                                className={`relative w-full ${product.category.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === 'copao unidade' ? 'aspect-[3/2]' : 'aspect-square'} rounded-xl overflow-hidden ${tokens.mediaBox} flex items-center justify-center cursor-pointer transition-colors`}
                               >
                                 {hasUsableImage(product.imageUrl) ? (
                                   <img
