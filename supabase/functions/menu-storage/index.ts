@@ -61,6 +61,17 @@ function extractBearerToken(req: Request): string {
   return value.toLowerCase().startsWith('bearer ') ? value.slice(7).trim() : '';
 }
 
+interface PlatformAdminRow {
+  id: string;
+  role: string;
+  active: boolean;
+}
+
+interface ActiveImplementationRow {
+  id: string;
+  status: string;
+}
+
 async function authorizeTenant(
   admin: SupabaseClient,
   token: string,
@@ -86,14 +97,6 @@ async function authorizeTenant(
     .eq('active', true)
     .maybeSingle<TenantMemberRow>();
 
-  if (memberError || !member) {
-    throw new MenuStorageAuthError(
-      403,
-      'tenant_mismatch',
-      'Você não tem permissão para gerenciar imagens deste estabelecimento.',
-    );
-  }
-
   const { data: tenant, error: tenantError } = await admin
     .from('tenants')
     .select('id,status,billing_exempt')
@@ -110,41 +113,86 @@ async function authorizeTenant(
     .eq('tenant_id', tenantId)
     .maybeSingle<SubscriptionRow>();
 
-  const nowMs = Date.now();
-  const subStatus = sub?.status ?? '';
   const retentionBlocked = Boolean(sub?.retention_status && sub.retention_status !== 'none');
-  const trialActive =
-    subStatus === 'trialing' &&
-    Boolean(sub?.trial_ends_at) &&
-    Date.parse(sub?.trial_ends_at ?? '') > nowMs;
-  const graceActive =
-    (subStatus === 'paused' || subStatus === 'past_due') &&
-    Boolean(sub?.grace_until) &&
-    Date.parse(sub?.grace_until ?? '') > nowMs;
-  const cancelledActive =
-    subStatus === 'cancelled' &&
-    Boolean(sub?.current_period_end) &&
-    Date.parse(sub?.current_period_end ?? '') > nowMs;
 
-  const billingActive =
-    !retentionBlocked &&
-    Boolean(
-      tenant.billing_exempt ||
-        ['authorized', 'active', 'exempt', 'free'].includes(subStatus) ||
-        trialActive ||
-        graceActive ||
-        cancelledActive,
-    );
+  if (!memberError && member) {
+    const nowMs = Date.now();
+    const subStatus = sub?.status ?? '';
+    const trialActive =
+      subStatus === 'trialing' &&
+      Boolean(sub?.trial_ends_at) &&
+      Date.parse(sub?.trial_ends_at ?? '') > nowMs;
+    const graceActive =
+      (subStatus === 'paused' || subStatus === 'past_due') &&
+      Boolean(sub?.grace_until) &&
+      Date.parse(sub?.grace_until ?? '') > nowMs;
+    const cancelledActive =
+      subStatus === 'cancelled' &&
+      Boolean(sub?.current_period_end) &&
+      Date.parse(sub?.current_period_end ?? '') > nowMs;
 
-  if (!billingActive) {
+    const billingActive =
+      !retentionBlocked &&
+      Boolean(
+        tenant.billing_exempt ||
+          ['authorized', 'active', 'exempt', 'free'].includes(subStatus) ||
+          trialActive ||
+          graceActive ||
+          cancelledActive,
+      );
+
+    if (!billingActive) {
+      throw new MenuStorageAuthError(
+        403,
+        'billing_inactive',
+        'O acesso deste estabelecimento está suspenso ou aguardando ativação.',
+      );
+    }
+
+    return { tenantId, role: String(member.role || '') };
+  }
+
+  // Administrador ativo da plataforma MGW ADMIN em implantacao em aberto (catalogo e identidade visual da loja)
+  const { data: platformAdmin, error: adminError } = await admin
+    .from('platform_admins')
+    .select('id,role,active')
+    .eq('user_id', user.id)
+    .eq('active', true)
+    .in('role', ['super_admin', 'support'])
+    .maybeSingle<PlatformAdminRow>();
+
+  if (adminError || !platformAdmin || !platformAdmin.active) {
     throw new MenuStorageAuthError(
       403,
-      'billing_inactive',
-      'O acesso deste estabelecimento está suspenso ou aguardando ativação.',
+      'tenant_mismatch',
+      'Você não tem permissão para gerenciar imagens deste estabelecimento.',
     );
   }
 
-  return { tenantId, role: String(member.role || '') };
+  if (retentionBlocked) {
+    throw new MenuStorageAuthError(
+      403,
+      'retention_blocked',
+      'Este estabelecimento está em processo de retenção/exclusão e não permite alterações de mídia.',
+    );
+  }
+
+  const { data: activeImpl, error: implError } = await admin
+    .from('store_implementations')
+    .select('id,status')
+    .eq('tenant_id', tenantId)
+    .not('status', 'in', '("completed","cancelled")')
+    .maybeSingle<ActiveImplementationRow>();
+
+  if (implError || !activeImpl) {
+    throw new MenuStorageAuthError(
+      403,
+      'implementation_not_active',
+      'O envio de imagens pelo MGW Admin exige uma solicitação de implantação em andamento para esta loja.',
+    );
+  }
+
+  return { tenantId, role: 'platform_catalog_admin' };
 }
 
 Deno.serve(async (req: Request) => {

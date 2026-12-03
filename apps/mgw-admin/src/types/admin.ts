@@ -4,6 +4,7 @@ export type AdminModuleId =
   | 'dashboard'
   | 'clients'
   | 'establishments'
+  | 'store_implementations'
   | 'plans'
   | 'finance'
   | 'monitoring'

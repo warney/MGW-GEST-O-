@@ -46,6 +46,13 @@ export const MODULE_RULES: ModuleAccessRule[] = [
     allowedRoles: ['super_admin', 'support', 'finance'],
   },
   {
+    id: 'store_implementations',
+    group: 'Operação',
+    label: 'Implantação de Lojas',
+    description: 'Configuração inicial de lojas em até 24 horas',
+    allowedRoles: ['super_admin', 'support'],
+  },
+  {
     id: 'plans',
     group: 'Receita & Rede',
     label: 'Planos & Assinaturas',

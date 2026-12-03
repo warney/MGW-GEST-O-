@@ -22,6 +22,7 @@ import { MonitoringView } from './views/MonitoringView';
 import { PartnersView } from './views/PartnersView';
 import { PlansSubscriptionsView } from './views/PlansSubscriptionsView';
 import { SettingsView } from './views/SettingsView';
+import { StoreImplementationsView } from './views/StoreImplementationsView';
 import { SupportView } from './views/SupportView';
 import { AnalyticsView } from './views/AnalyticsView';
 
@@ -236,6 +237,18 @@ export function App() {
             onOpenTicketForTenant={handleOpenTicketForTenant}
           />
         )}
+
+        {activeModule === 'store_implementations' &&
+          canAccessModule(profile.role, 'store_implementations') && (
+            <StoreImplementationsView
+              role={profile.role}
+              currentAdminId={profile.id}
+              mfaVerified={profile.mfaVerified}
+              onRequestMfa={() => setMfaModalOpen(true)}
+              refreshTrigger={refreshTrigger}
+              onInspectEstablishment={handleInspectEstablishment}
+            />
+          )}
 
         {activeModule === 'plans' && (
           <PlansSubscriptionsView

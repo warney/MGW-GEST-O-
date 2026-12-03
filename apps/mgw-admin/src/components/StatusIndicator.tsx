@@ -83,6 +83,18 @@ export function resolveStatusMeta(status: string | null | undefined): {
       };
     case 'ignored':
       return { label: 'Ignorado', tone: 'neutral' };
+    case 'awaiting_setup':
+      return { label: 'Aguardando implantação', tone: 'warning' };
+    case 'in_setup':
+      return { label: 'Em implantação', tone: 'accent' };
+    case 'waiting_client_info':
+      return { label: 'Aguardando informações do cliente', tone: 'warning' };
+    case 'in_review':
+      return { label: 'Em revisão', tone: 'neutral' };
+    case 'completed':
+      return { label: 'Concluída', tone: 'success' };
+    case 'cancelled':
+      return { label: 'Cancelada', tone: 'danger' };
     default:
       return { label: status || '—', tone: 'neutral' };
   }

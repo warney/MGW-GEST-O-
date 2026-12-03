@@ -176,13 +176,18 @@ test('validateTenantDeletePath blocks cross-tenant deletion and path traversal',
   );
 });
 
-test('image permissions enforce owner/admin branding and manager catalog access', () => {
+test('image permissions enforce owner/admin/active-implementation branding and manager catalog access', () => {
   assert.doesNotThrow(() => assertMenuImagePermission('owner', 'logo'));
   assert.doesNotThrow(() => assertMenuImagePermission('admin', 'banner'));
+  assert.doesNotThrow(() => assertMenuImagePermission('platform_catalog_admin', 'logo'));
+  assert.doesNotThrow(() => assertMenuImagePermission('platform_catalog_admin', 'banner'));
+  assert.doesNotThrow(() => assertMenuImagePermission('platform_catalog_admin', 'product'));
+  assert.doesNotThrow(() => assertMenuImagePermission('platform_catalog_admin', 'combo'));
   assert.doesNotThrow(() => assertMenuImagePermission('manager', 'product'));
   assert.doesNotThrow(() => assertMenuImagePermission('manager', 'combo'));
   assert.throws(() => assertMenuImagePermission('staff', 'product'), (e: unknown) => e instanceof MenuStorageAuthError && e.status === 403);
   assert.throws(() => assertMenuImagePermission('manager', 'logo'), (e: unknown) => e instanceof MenuStorageAuthError && e.status === 403);
+  assert.throws(() => assertMenuImagePermission('manager', 'banner'), (e: unknown) => e instanceof MenuStorageAuthError && e.status === 403);
   assert.throws(() => assertMenuImagePermission('staff', 'banner'), (e: unknown) => e instanceof MenuStorageAuthError && e.status === 403);
 });
 

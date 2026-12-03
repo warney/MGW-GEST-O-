@@ -8,7 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --port=4173",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/__tests__/adminSecurity.test.ts src/__tests__/etapa9SuperAdmin.test.ts"
+    "test": "tsx --test src/__tests__/adminSecurity.test.ts src/__tests__/etapa9SuperAdmin.test.ts src/__tests__/storeImplementation.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",

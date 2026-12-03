@@ -867,3 +867,673 @@ export async function setTestAccountFlag(userId: string, active: boolean, reason
     p_reason: reason,
   });
 }
+
+export async function fetchStoreImplementations(
+  status = 'all',
+  search = '',
+): Promise<{
+  items: import('./storeImplementation').StoreImplementationRequestRecord[];
+  backendReady: boolean;
+}> {
+  try {
+    const items = await callRpc<
+      import('./storeImplementation').StoreImplementationRequestRecord[]
+    >('admin_list_store_implementations', {
+      p_status: status,
+      p_search: search,
+    });
+    return {
+      items: Array.isArray(items)
+        ? items.map((item) => ({
+            ...item,
+            business_segment: item.business_segment
+              ? normalizeEstablishmentSegment(item.business_segment)
+              : item.business_segment,
+          }))
+        : [],
+      backendReady: true,
+    };
+  } catch (err) {
+    if (isPendingMigrationError(err)) {
+      return {
+        items: [],
+        backendReady: false,
+      };
+    }
+    throw err;
+  }
+}
+
+export async function fetchStoreImplementationDetail(
+  implementationId: string,
+): Promise<import('./storeImplementation').StoreImplementationDetailResponse> {
+  const detail = await callRpc<
+    import('./storeImplementation').StoreImplementationDetailResponse
+  >('admin_get_store_implementation_detail', {
+    p_implementation_id: implementationId,
+  });
+  return {
+    request: {
+      ...detail.request,
+      business_segment: detail.request.business_segment
+        ? normalizeEstablishmentSegment(detail.request.business_segment)
+        : detail.request.business_segment,
+    },
+    history: Array.isArray(detail.history) ? detail.history : [],
+  };
+}
+
+export async function fetchStoreImplementationCandidates(
+  search = '',
+): Promise<import('./storeImplementation').StoreImplementationCandidate[]> {
+  const items = await callRpc<
+    import('./storeImplementation').StoreImplementationCandidate[]
+  >('admin_list_store_implementation_candidates', {
+    p_search: search,
+  });
+  return Array.isArray(items)
+    ? items.map((c) => ({
+        ...c,
+        business_segment: c.business_segment
+          ? normalizeEstablishmentSegment(c.business_segment)
+          : c.business_segment,
+      }))
+    : [];
+}
+
+export async function fetchImplementationAssignees(): Promise<
+  import('./storeImplementation').StoreImplementationAssignee[]
+> {
+  const items = await callRpc<
+    import('./storeImplementation').StoreImplementationAssignee[]
+  >('admin_list_implementation_assignees');
+  return Array.isArray(items) ? items : [];
+}
+
+export async function createStoreImplementation(params: {
+  tenantId: string;
+  assignedAdminId?: string | null;
+  notes?: string;
+  allowReimplementation?: boolean;
+}): Promise<{ id: string; tenantId: string; status: string; requestedAt: string }> {
+  return callRpc('admin_create_store_implementation', {
+    p_tenant_id: params.tenantId,
+    p_assigned_admin_id: params.assignedAdminId ?? null,
+    p_notes: params.notes ?? '',
+    p_allow_reimplementation: params.allowReimplementation ?? false,
+  });
+}
+
+export async function transitionStoreImplementationStatus(params: {
+  implementationId: string;
+  nextStatus: import('./storeImplementation').StoreImplementationStatus;
+  reason?: string;
+  assignedAdminId?: string | null;
+}): Promise<{
+  id: string;
+  status: import('./storeImplementation').StoreImplementationStatus;
+  started_at: string | null;
+  delivery_deadline_at: string | null;
+  completed_at: string | null;
+  cancelled_at: string | null;
+}> {
+  return callRpc('admin_transition_store_implementation_status', {
+    p_implementation_id: params.implementationId,
+    p_next_status: params.nextStatus,
+    p_reason: params.reason ?? '',
+    p_assigned_admin_id: params.assignedAdminId ?? null,
+  });
+}
+
+export async function updateStoreImplementationNotes(params: {
+  implementationId: string;
+  adminNotes: string;
+  assignedAdminId?: string | null;
+}): Promise<{
+  id: string;
+  updated: boolean;
+  admin_notes?: string;
+  assigned_admin_id?: string | null;
+  assigned_admin_email?: string;
+  assigned_admin_name?: string;
+}> {
+  return callRpc('admin_update_store_implementation_notes', {
+    p_implementation_id: params.implementationId,
+    p_admin_notes: params.adminNotes,
+    p_assigned_admin_id: params.assignedAdminId ?? null,
+  });
+}
+
+export async function updateStoreImplementationDeadline(params: {
+  implementationId: string;
+  newDeadlineAt: string;
+  reason: string;
+}): Promise<{ id: string; delivery_deadline_at: string }> {
+  return callRpc('admin_update_store_implementation_deadline', {
+    p_implementation_id: params.implementationId,
+    p_new_deadline_at: params.newDeadlineAt,
+    p_reason: params.reason,
+  });
+}
+
+export async function fetchStoreImplementationStoreProfile(
+  implementationId: string,
+): Promise<import('./storeImplementation').StoreImplementationStoreProfileResponse> {
+  const res = await callRpc<
+    import('./storeImplementation').StoreImplementationStoreProfileResponse
+  >('admin_get_store_implementation_store_profile', {
+    p_implementation_id: implementationId,
+  });
+  return {
+    ...res,
+    identity: {
+      ...res.identity,
+      business_segment: normalizeEstablishmentSegment(res.identity.business_segment),
+    },
+  };
+}
+
+export async function saveStoreImplementationStoreProfile(params: {
+  implementationId: string;
+  values: import('./storeImplementation').StoreImplementationStoreFormValues;
+  progressMode: import('./storeImplementation').StoreDataProgressMode;
+  reviewNote: string;
+}): Promise<{
+  implementationId: string;
+  tenantId: string;
+  storeDataStatus: import('./storeImplementation').StoreDataConfigStatus;
+  storeDataReviewNote: string;
+  allRequiredOk: boolean;
+  updatedAt: string;
+}> {
+  return callRpc('admin_save_store_implementation_store_profile', {
+    p_implementation_id: params.implementationId,
+    p_payload: {
+      store_name: params.values.store_name,
+      responsible_name: params.values.responsible_name,
+      phone_whatsapp: params.values.phone_whatsapp,
+      address: params.values.address,
+      description: params.values.description,
+      opening_hours: params.values.opening_hours,
+      pix_key: params.values.pix_key,
+      is_open: params.values.is_open,
+      accepts_delivery: params.values.accepts_delivery,
+      accepts_pickup: params.values.accepts_pickup,
+      delivery_fee: params.values.delivery_fee,
+      minimum_order_amount: params.values.minimum_order_amount,
+      timezone: params.values.timezone,
+      start_date: params.values.start_date,
+      daily_goal: params.values.daily_goal,
+      monthly_goal: params.values.monthly_goal,
+      x_salada_price: params.values.x_salada_price,
+      progress_mode: params.progressMode,
+      review_note: params.reviewNote,
+    },
+  });
+}
+
+export async function fetchStoreImplementationCatalog(
+  implementationId: string,
+): Promise<import('./storeCatalog').StoreImplementationCatalogResponse> {
+  const res = await callRpc<import('./storeCatalog').StoreImplementationCatalogResponse>(
+    'admin_get_store_implementation_catalog',
+    { p_implementation_id: implementationId },
+  );
+  return {
+    ...res,
+    identity: {
+      ...res.identity,
+      business_segment: normalizeEstablishmentSegment(res.identity.business_segment),
+    },
+    categories: Array.isArray(res.categories) ? res.categories : [],
+    unregisteredCategories: Array.isArray(res.unregisteredCategories)
+      ? res.unregisteredCategories
+      : [],
+    products: Array.isArray(res.products) ? res.products : [],
+    addonGroups: Array.isArray(res.addonGroups) ? res.addonGroups : [],
+    combos: Array.isArray(res.combos) ? res.combos : [],
+  };
+}
+
+export async function upsertStoreImplementationCategory(
+  implementationId: string,
+  payload: { id?: string; name: string; active: boolean },
+): Promise<{
+  categoryId: string;
+  name: string;
+  active: boolean;
+  sortOrder: number;
+  renamedProductsCount: number;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_upsert_store_implementation_category', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function reorderStoreImplementationCategories(
+  implementationId: string,
+  orderedIds: string[],
+): Promise<{ ok: boolean; catalogStatus: import('./storeCatalog').CatalogConfigStatus }> {
+  return callRpc('admin_reorder_store_implementation_categories', {
+    p_implementation_id: implementationId,
+    p_ordered_ids: orderedIds,
+  });
+}
+
+export async function deleteStoreImplementationCategory(
+  implementationId: string,
+  categoryId: string,
+): Promise<{
+  deleted: boolean;
+  categoryId: string;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_delete_store_implementation_category', {
+    p_implementation_id: implementationId,
+    p_category_id: categoryId,
+  });
+}
+
+export async function upsertStoreImplementationAddonGroup(
+  implementationId: string,
+  payload: {
+    id?: string;
+    name: string;
+    is_required: boolean;
+    min_select: number;
+    max_select: number;
+    active: boolean;
+    linked_product_ids?: string[];
+  },
+): Promise<{
+  groupId: string;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_upsert_store_implementation_addon_group', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function deleteStoreImplementationAddonGroup(
+  implementationId: string,
+  groupId: string,
+): Promise<{
+  deleted: boolean;
+  groupId: string;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_delete_store_implementation_addon_group', {
+    p_implementation_id: implementationId,
+    p_group_id: groupId,
+  });
+}
+
+export async function upsertStoreImplementationAddonOption(
+  implementationId: string,
+  payload: {
+    id?: string;
+    group_id: string;
+    name: string;
+    price: number;
+    active: boolean;
+  },
+): Promise<{
+  optionId: string;
+  groupId: string;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_upsert_store_implementation_addon_option', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function deleteStoreImplementationAddonOption(
+  implementationId: string,
+  optionId: string,
+): Promise<{
+  deleted: boolean;
+  optionId: string;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_delete_store_implementation_addon_option', {
+    p_implementation_id: implementationId,
+    p_option_id: optionId,
+  });
+}
+
+export async function upsertStoreImplementationProduct(
+  implementationId: string,
+  payload: import('./storeCatalog').UniversalCatalogProductPayload,
+): Promise<{
+  productId: string;
+  previousImagePath: string | null;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_upsert_store_implementation_product', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function deleteStoreImplementationProduct(
+  implementationId: string,
+  productId: string,
+): Promise<{
+  deleted: boolean;
+  productId: string;
+  imagePath: string | null;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_delete_store_implementation_product', {
+    p_implementation_id: implementationId,
+    p_product_id: productId,
+  });
+}
+
+export async function upsertStoreImplementationCombo(
+  implementationId: string,
+  payload: import('./storeCatalog').ValidatedCatalogComboPayload,
+): Promise<{
+  comboId: string;
+  estimatedCost: number;
+  previousImagePath: string | null;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_upsert_store_implementation_combo', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function deleteStoreImplementationCombo(
+  implementationId: string,
+  comboId: string,
+): Promise<{
+  deleted: boolean;
+  comboId: string;
+  imagePath: string | null;
+  catalogStatus: import('./storeCatalog').CatalogConfigStatus;
+}> {
+  return callRpc('admin_delete_store_implementation_combo', {
+    p_implementation_id: implementationId,
+    p_combo_id: comboId,
+  });
+}
+
+export async function fetchStoreImplementationInitialStock(
+  implementationId: string,
+): Promise<import('./storeInitialStock').StoreImplementationInitialStockResponse> {
+  const res = await callRpc<
+    import('./storeInitialStock').StoreImplementationInitialStockResponse
+  >('admin_get_store_implementation_initial_stock', {
+    p_implementation_id: implementationId,
+  });
+  return {
+    ...res,
+    identity: {
+      ...res.identity,
+      business_segment: normalizeEstablishmentSegment(res.identity.business_segment),
+    },
+    categories: Array.isArray(res.categories) ? res.categories : [],
+    products: Array.isArray(res.products) ? res.products : [],
+    recentMovements: Array.isArray(res.recentMovements) ? res.recentMovements : [],
+  };
+}
+
+export async function applyStoreImplementationInitialStock(
+  implementationId: string,
+  entries: import('./storeInitialStock').ValidatedInitialStockEntryPayload[],
+): Promise<{
+  appliedCount: number;
+  initialCount: number;
+  adjustedCount: number;
+  stockStatus: import('./storeInitialStock').StockConfigStatus;
+  results: Array<{
+    productId: string;
+    mode?: 'initial' | 'adjustment';
+    duplicate?: boolean;
+    movementId: string | null;
+    previousBalance: number;
+    newBalance: number;
+  }>;
+}> {
+  return callRpc('admin_apply_store_implementation_initial_stock', {
+    p_implementation_id: implementationId,
+    p_payload: { entries },
+  });
+}
+
+export async function updateStoreImplementationProductStockConfig(
+  implementationId: string,
+  payload: {
+    product_id: string;
+    active?: boolean;
+    track_stock?: boolean;
+    cost_price?: number | null;
+    min_stock_qty?: number;
+    allow_negative_stock?: boolean;
+  },
+): Promise<{
+  productId: string;
+  stockStatus: import('./storeInitialStock').StockConfigStatus;
+}> {
+  return callRpc('admin_update_store_implementation_product_stock_config', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function upsertStoreImplementationPackagingConversion(
+  implementationId: string,
+  payload: import('./storeInitialStock').PackagingConversionFormInput,
+): Promise<{ conversionId: string }> {
+  return callRpc('admin_upsert_store_implementation_packaging_conversion', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function deleteStoreImplementationPackagingConversion(
+  implementationId: string,
+  conversionId: string,
+): Promise<{ deleted: boolean; conversionId: string }> {
+  return callRpc('admin_delete_store_implementation_packaging_conversion', {
+    p_implementation_id: implementationId,
+    p_conversion_id: conversionId,
+  });
+}
+
+export async function updateStoreImplementationStockStatus(
+  implementationId: string,
+  status: 'in_progress' | 'configured' | 'pending_review',
+  reviewNote = '',
+): Promise<{
+  stockStatus: import('./storeInitialStock').StockConfigStatus;
+  stockReviewNote: string;
+  updatedAt: string;
+}> {
+  return callRpc('admin_update_store_implementation_stock_status', {
+    p_implementation_id: implementationId,
+    p_status: status,
+    p_review_note: reviewNote,
+  });
+}
+
+export async function fetchStoreImplementationBranding(
+  implementationId: string,
+): Promise<import('./storeBranding').StoreImplementationBrandingResponse> {
+  const res = await callRpc<
+    import('./storeBranding').StoreImplementationBrandingResponse
+  >('admin_get_store_implementation_branding', {
+    p_implementation_id: implementationId,
+  });
+  return {
+    ...res,
+    identity: {
+      ...res.identity,
+      business_segment: normalizeEstablishmentSegment(res.identity.business_segment),
+    },
+    promoBanners: Array.isArray(res.promoBanners) ? res.promoBanners : [],
+    catalogSummary: {
+      activeProductsCount: res.catalogSummary?.activeProductsCount ?? 0,
+      activeCombosCount: res.catalogSummary?.activeCombosCount ?? 0,
+      products: Array.isArray(res.catalogSummary?.products)
+        ? res.catalogSummary.products
+        : [],
+      combos: Array.isArray(res.catalogSummary?.combos)
+        ? res.catalogSummary.combos
+        : [],
+    },
+  };
+}
+
+export async function updateStoreImplementationBranding(
+  implementationId: string,
+  payload: import('./storeBranding').ValidatedBrandingSettingsPayload,
+): Promise<{
+  tenantId: string;
+  slug: string;
+  brandingStatus: import('./storeBranding').BrandingConfigStatus;
+  previousLogoPath: string | null;
+  previousBannerPath: string | null;
+  updatedAt: string;
+}> {
+  return callRpc('admin_update_store_implementation_branding', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function upsertStoreImplementationPromoBanner(
+  implementationId: string,
+  payload: import('./storeBranding').PromoBannerFormInput,
+): Promise<{
+  bannerId: string;
+  sortOrder: number;
+  previousImagePath: string | null;
+  brandingStatus: import('./storeBranding').BrandingConfigStatus;
+  updatedAt: string;
+}> {
+  return callRpc('admin_upsert_store_implementation_promo_banner', {
+    p_implementation_id: implementationId,
+    p_payload: payload,
+  });
+}
+
+export async function deleteStoreImplementationPromoBanner(
+  implementationId: string,
+  bannerId: string,
+): Promise<{
+  deleted: boolean;
+  bannerId: string;
+  imagePath: string | null;
+  brandingStatus: import('./storeBranding').BrandingConfigStatus;
+  updatedAt: string;
+}> {
+  return callRpc('admin_delete_store_implementation_promo_banner', {
+    p_implementation_id: implementationId,
+    p_banner_id: bannerId,
+  });
+}
+
+export async function updateStoreImplementationBrandingStatus(
+  implementationId: string,
+  status: 'in_progress' | 'configured' | 'pending_review',
+  reviewNote = '',
+): Promise<{
+  brandingStatus: import('./storeBranding').BrandingConfigStatus;
+  brandingReviewNote: string;
+  updatedAt: string;
+}> {
+  return callRpc('admin_update_store_implementation_branding_status', {
+    p_implementation_id: implementationId,
+    p_status: status,
+    p_review_note: reviewNote,
+  });
+}
+
+export async function fetchStoreImplementationHomologation(
+  implementationId: string,
+): Promise<import('./storeHomologation').StoreImplementationHomologationResponse> {
+  const res = await callRpc<
+    import('./storeHomologation').StoreImplementationHomologationResponse
+  >('admin_get_store_implementation_homologation', {
+    p_implementation_id: implementationId,
+  });
+  return {
+    ...res,
+    identity: {
+      ...res.identity,
+      business_segment:
+        normalizeEstablishmentSegment(res.identity.business_segment) === 'adega'
+          ? 'adega'
+          : 'lanchonete',
+    },
+    checks: Array.isArray(res.checks) ? res.checks : [],
+    runs: Array.isArray(res.runs) ? res.runs : [],
+    assetProbeTargets: {
+      slug: res.assetProbeTargets?.slug ?? res.identity.tenant_slug ?? '',
+      isPubliclyActive: Boolean(res.assetProbeTargets?.isPubliclyActive),
+      logoUrl: res.assetProbeTargets?.logoUrl ?? '',
+      bannerUrl: res.assetProbeTargets?.bannerUrl ?? '',
+      promoBannerUrls: Array.isArray(res.assetProbeTargets?.promoBannerUrls)
+        ? res.assetProbeTargets.promoBannerUrls
+        : [],
+      catalogImageUrls: Array.isArray(res.assetProbeTargets?.catalogImageUrls)
+        ? res.assetProbeTargets.catalogImageUrls
+        : [],
+    },
+  };
+}
+
+export async function saveStoreImplementationHomologationItem(
+  implementationId: string,
+  checkKey: string,
+  observation: string,
+  manualAttention: boolean,
+): Promise<{
+  checkKey: string;
+  homologationStatus: import('./storeHomologation').HomologationStageStatus;
+  summary: import('./storeHomologation').HomologationSummary;
+  updatedAt: string;
+}> {
+  return callRpc('admin_save_store_implementation_homologation_item', {
+    p_implementation_id: implementationId,
+    p_check_key: checkKey,
+    p_observation: observation,
+    p_manual_attention: manualAttention,
+  });
+}
+
+export async function submitStoreImplementationHomologation(
+  implementationId: string,
+  action: import('./storeHomologation').HomologationSubmissionAction,
+  notes: string,
+  clientAssetReport?: import('./storeHomologation').HomologationAssetProbeReport | null,
+): Promise<{
+  runId: string;
+  action: import('./storeHomologation').HomologationSubmissionAction;
+  implementationStatus: import('./storeImplementation').StoreImplementationStatus;
+  homologationStatus: import('./storeHomologation').HomologationStageStatus;
+  approvedAt: string | null;
+  approvedByEmail: string;
+  approvedByName: string;
+  summary: import('./storeHomologation').HomologationSummary;
+  updatedAt: string;
+}> {
+  return callRpc('admin_submit_store_implementation_homologation', {
+    p_implementation_id: implementationId,
+    p_action: action,
+    p_notes: notes,
+    p_client_asset_report: clientAssetReport ?? {},
+  });
+}
+
+
+
+
+

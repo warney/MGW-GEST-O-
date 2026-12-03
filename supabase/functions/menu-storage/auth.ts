@@ -1,6 +1,11 @@
 export type MenuImageKind = 'logo' | 'banner' | 'product' | 'combo';
 
-export type TenantStorageRole = 'owner' | 'admin' | 'manager' | 'staff';
+export type TenantStorageRole =
+  | 'owner'
+  | 'admin'
+  | 'manager'
+  | 'staff'
+  | 'platform_catalog_admin';
 
 export function assertMenuImagePermission(role: unknown, kind: unknown): asserts kind is MenuImageKind {
   if (kind !== 'logo' && kind !== 'banner' && kind !== 'product' && kind !== 'combo') {
@@ -8,16 +13,16 @@ export function assertMenuImagePermission(role: unknown, kind: unknown): asserts
   }
 
   const allowedRoles = kind === 'logo' || kind === 'banner'
-    ? ['owner', 'admin']
-    : ['owner', 'admin', 'manager'];
+    ? ['owner', 'admin', 'platform_catalog_admin']
+    : ['owner', 'admin', 'manager', 'platform_catalog_admin'];
 
   if (typeof role !== 'string' || !allowedRoles.includes(role)) {
     throw new MenuStorageAuthError(
       403,
       'insufficient_role',
       kind === 'logo' || kind === 'banner'
-        ? 'Somente o proprietário ou administrador pode alterar a identidade visual.'
-        : 'Somente proprietário, administrador ou gerente pode alterar imagens do catálogo.',
+        ? 'Somente o proprietário, administrador ou implantação autorizada pode alterar a identidade visual.'
+        : 'Somente proprietário, administrador, gerente ou implantação autorizada pode alterar imagens do catálogo.',
     );
   }
 }
