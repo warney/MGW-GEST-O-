@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.49.4";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -22,7 +22,7 @@ function decodeClaims(jwt: string): Record<string, unknown> {
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 async function listFilesRecursively(
-  storage: ReturnType<ReturnType<typeof createClient>["storage"]["from"]>,
+  storage: ReturnType<SupabaseClient["storage"]["from"]>,
   path: string,
 ): Promise<string[]> {
   const files: string[] = [];
@@ -45,7 +45,7 @@ async function listFilesRecursively(
   return files;
 }
 
-async function removeTenantStorage(service: ReturnType<typeof createClient>, tenantId: string): Promise<number> {
+async function removeTenantStorage(service: SupabaseClient, tenantId: string): Promise<number> {
   const prefix = "tenants/" + tenantId;
   const { data: buckets, error } = await service.storage.listBuckets();
   if (error) throw new Error("Falha ao consultar buckets do Storage: " + error.message);
