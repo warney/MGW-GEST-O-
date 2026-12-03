@@ -216,7 +216,7 @@ test('Cenário B: custo cadastrado é fallback apenas quando custo médio ainda 
     [{
       id: 'b-cost-fallback', tenantId: 't1', productId: 'p-cost-fallback',
       availableQty: 10, reservedQty: 0, minStockQty: 0, averageUnitCost: 0,
-      lastCostPrice: 0, allowNegativeStock: false, updatedAtMs: 0,
+      lastCostPrice: 0, allowNegativeStock: false, createdAtMs: 0, updatedAtMs: 0,
     }],
   );
   assert.equal(rows[0].averageUnitCost, 8);
@@ -231,7 +231,7 @@ test('Cenário B: custo cadastrado é fallback apenas quando custo médio ainda 
     [{
       id: 'b-weighted', tenantId: 't1', productId: 'p-weighted',
       availableQty: 10, reservedQty: 0, minStockQty: 0, averageUnitCost: 5,
-      lastCostPrice: 5, allowNegativeStock: false, updatedAtMs: 0,
+      lastCostPrice: 5, allowNegativeStock: false, createdAtMs: 0, updatedAtMs: 0,
     }],
   );
   assert.equal(weightedRows[0].averageUnitCost, 5);
