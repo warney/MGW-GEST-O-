@@ -3214,6 +3214,24 @@ export async function recordInventoryMovement(
   };
 }
 
+export async function resetInventoryProductStockCost(
+  ctx: DataExecutionContext,
+  productId: string,
+): Promise<void> {
+  assertAdegaInventoryWrite(ctx);
+  if (isDemoSandboxActive()) {
+    throw new Error('A zeragem auditada do custo esta disponivel quando conectado ao estoque real.');
+  }
+  const supabase = getSupabaseClient();
+  const { error } = await supabase.rpc('inventory_reset_product_stock_cost', {
+    p_tenant_id: ctx.tenant.tenantId,
+    p_product_id: productId,
+    p_reason: 'Correcao manual solicitada pelo estabelecimento.',
+  });
+  if (error) throw new Error(error.message);
+  notifyTenantRefresh(ctx.tenant.tenantId);
+}
+
 export async function saveInventorySupplier(
   ctx: DataExecutionContext,
   input: SupplierInput,
