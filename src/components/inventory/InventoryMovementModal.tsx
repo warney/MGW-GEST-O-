@@ -405,13 +405,13 @@ export function InventoryMovementModal({
             {mode === 'in' && (
               <div>
                 <label className="block text-xs font-semibold text-[#172033] mb-1.5">
-                  Custo total da entrada (R$) — opcional
+                  Custo total de toda a entrada (R$) — opcional
                 </label>
                 <input
                   type="number"
                   step="0.01"
                   min="0"
-                  placeholder="Ex.: 120.00"
+                  placeholder="Ex.: 120,00"
                   value={totalCostInput}
                   onChange={(e) => setTotalCostInput(e.target.value)}
                   className="mgw-input tabular-nums"
