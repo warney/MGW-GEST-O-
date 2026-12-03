@@ -1987,6 +1987,7 @@ test('40. Store implementation hardening migration enforces server-side completi
   assert.match(sql, /UPDATE public\.tenants[\s\S]*SET name = v_name/i);
   assert.match(sql, /UPDATE public\.shop_settings[\s\S]*SET establishment_name = v_name/i);
   assert.match(sql, /guard_product_active_category_assignment/i);
+  assert.match(sql, /NEW\.category IS NOT DISTINCT FROM OLD\.category/i);
   assert.match(sql, /public\.product_categories pc[\s\S]*pc\.active = true/i);
   assert.match(sql, /'description', coalesce\(p\.description, ''\)/i);
   assert.match(sql, /CREATE TRIGGER trg_store_implementation_completion_homologation/i);
