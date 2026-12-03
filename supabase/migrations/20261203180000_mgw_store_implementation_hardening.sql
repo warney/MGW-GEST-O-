@@ -79,6 +79,15 @@ SECURITY DEFINER
 SET search_path = pg_catalog, public
 AS $$
 BEGIN
+  -- Do not block unrelated edits or updates that merely include the legacy
+  -- category value without changing it. Validate inserts and actual reassignment.
+  IF TG_OP = 'UPDATE'
+     AND NEW.tenant_id IS NOT DISTINCT FROM OLD.tenant_id
+     AND NEW.category IS NOT DISTINCT FROM OLD.category
+  THEN
+    RETURN NEW;
+  END IF;
+
   IF nullif(btrim(NEW.category), '') IS NULL THEN
     RETURN NEW;
   END IF;
