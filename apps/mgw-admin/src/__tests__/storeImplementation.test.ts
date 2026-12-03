@@ -119,6 +119,10 @@ const STAGE7_MIGRATION_PATH = path.join(
   WORKSPACE_ROOT,
   'supabase/migrations/20261203170000_mgw_admin_store_implementations_stage7_homologation.sql',
 );
+const HARDENING_MIGRATION_PATH = path.join(
+  WORKSPACE_ROOT,
+  'supabase/migrations/20261203180000_mgw_store_implementation_hardening.sql',
+);
 
 const stage2Sql = fs.readFileSync(STAGE2_MIGRATION_PATH, 'utf8');
 const stage3Sql = fs.readFileSync(STAGE3_MIGRATION_PATH, 'utf8');
@@ -364,7 +368,7 @@ test('5. Strict status transition rules enforce start before review/completion a
     true,
   );
 
-  // Once started, can move to in_review and completed
+  // Once started, the request can enter review, but cannot complete before server-approved homologation.
   const inSetupStarted: StoreImplementationRequestRecord = {
     ...awaiting,
     status: 'in_setup',
@@ -372,16 +376,26 @@ test('5. Strict status transition rules enforce start before review/completion a
     delivery_deadline_at: '2026-12-03T11:00:00Z',
   };
   assert.equal(canTransitionStoreImplementationStatus(inSetupStarted, 'in_review').allowed, true);
-  assert.equal(canTransitionStoreImplementationStatus(inSetupStarted, 'completed').allowed, true);
+  assert.equal(canTransitionStoreImplementationStatus(inSetupStarted, 'completed').allowed, false);
+  assert.equal(getAllowedNextStatuses(inSetupStarted).includes('completed'), false);
 
-  // If Stage 03+ checklist flags are explicitly present and incomplete, completion guard still blocks
+  const homologated: StoreImplementationRequestRecord = {
+    ...inSetupStarted,
+    status: 'in_review',
+    homologation_status: 'approved',
+  };
+  assert.equal(canMarkStoreImplementationCompleted(homologated).allowed, true);
+  assert.equal(canTransitionStoreImplementationStatus(homologated, 'completed').allowed, true);
+  assert.equal(getAllowedNextStatuses(homologated).includes('completed'), true);
+
+  // Stale checklist flags no longer authorize completion without approved homologation.
   assert.equal(
     canMarkStoreImplementationCompleted({
       ...inSetupStarted,
-      configuration_checklist_completed: false,
-      categories_configured_count: 0,
-      products_configured_count: 0,
-      digital_menu_configured: false,
+      configuration_checklist_completed: true,
+      categories_configured_count: 10,
+      products_configured_count: 10,
+      digital_menu_configured: true,
     }).allowed,
     false,
   );
@@ -1964,7 +1978,20 @@ test('39. Stage 07 groups checks cleanly across Sections A-F and resolves all st
   assert.equal(resolveHomologationStageStatusMeta('approved').label, 'Homologada');
 });
 
-
-
-
-
+test('40. Store implementation hardening migration enforces server-side completion, synchronized names, active categories, and Lanchonete descriptions', () => {
+  const sql = fs.readFileSync(HARDENING_MIGRATION_PATH, 'utf8');
+  assert.match(sql, /guard_store_implementation_completion_homologation/i);
+  assert.match(sql, /NEW\.homologation_status IS DISTINCT FROM 'approved'/i);
+  assert.match(sql, /NEW\.homologation_approved_at IS NULL/i);
+  assert.match(sql, /sync_store_implementation_commercial_name/i);
+  assert.match(sql, /UPDATE public\.tenants[\s\S]*SET name = v_name/i);
+  assert.match(sql, /UPDATE public\.shop_settings[\s\S]*SET establishment_name = v_name/i);
+  assert.match(sql, /guard_product_active_category_assignment/i);
+  assert.match(sql, /NEW\.category IS NOT DISTINCT FROM OLD\.category/i);
+  assert.match(sql, /public\.product_categories pc[\s\S]*pc\.active = true/i);
+  assert.match(sql, /'description', coalesce\(p\.description, ''\)/i);
+  assert.match(sql, /CREATE TRIGGER trg_store_implementation_completion_homologation/i);
+  assert.match(sql, /CREATE TRIGGER trg_sync_store_implementation_commercial_name/i);
+  assert.match(sql, /CREATE TRIGGER trg_guard_product_active_category_assignment/i);
+  assert.equal(/DROP TABLE/i.test(sql), false);
+});
