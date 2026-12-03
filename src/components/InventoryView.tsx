@@ -74,6 +74,7 @@ interface InventoryViewProps {
   onRecordMovement: (
     input: RecordInventoryMovementInput,
   ) => Promise<{ movementId: string; newBalance: number }>;
+  onResetProductStockCost: (productId: string) => Promise<void>;
   onSaveProductConfig: (
     productId: string,
     minStockQty: number,
@@ -151,6 +152,7 @@ export function InventoryView({
   isLoading,
   onSaveAdegaIntegratedProduct,
   onRecordMovement,
+  onResetProductStockCost,
   onSaveProductConfig,
   onSavePackagingConversion,
   onDeletePackagingConversion,
@@ -192,6 +194,7 @@ export function InventoryView({
     productId?: string;
   }>({ open: false, mode: 'in' });
   const [configProduct, setConfigProduct] = useState<ProductRecord | null>(null);
+  const [resettingCostProductId, setResettingCostProductId] = useState<string | null>(null);
   const [integratedModalOpen, setIntegratedModalOpen] = useState(false);
   const [editingIntegratedProduct, setEditingIntegratedProduct] = useState<ProductRecord | null>(null);
   const [purchaseModalOpen, setPurchaseModalOpen] = useState(false);
@@ -309,6 +312,21 @@ export function InventoryView({
       historySearch,
     ],
   );
+
+  async function handleResetProductCost(productId: string, productName: string): Promise<void> {
+    const confirmed = window.confirm(
+      `Zerar o custo acumulado de "${productName}"? A quantidade em estoque sera mantida, mas o valor estimado atual deste produto passara a R$ 0,00. As proximas entradas voltarao a compor o custo.`,
+    );
+    if (!confirmed) return;
+    setResettingCostProductId(productId);
+    try {
+      await onResetProductStockCost(productId);
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Nao foi possivel zerar o custo do produto.');
+    } finally {
+      setResettingCostProductId(null);
+    }
+  }
 
   const tabs: Array<{ id: InventoryTabId; label: string; icon: typeof Boxes }> = [
     { id: 'overview', label: 'Visão Geral', icon: TrendingUp },
@@ -742,6 +760,14 @@ export function InventoryView({
                                     >
                                       -Saída
                                     </button>
+                                    <button
+                                      type="button"
+                                      disabled={resettingCostProductId === row.product.id}
+                                      onClick={() => void handleResetProductCost(row.product.id, row.product.name)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-[#FECACA] bg-white hover:bg-[#FEF2F2] text-[#B42318] font-semibold disabled:opacity-50 cursor-pointer"
+                                    >
+                                      {resettingCostProductId === row.product.id ? 'Zerando...' : 'Zerar custo'}
+                                    </button>
                                   </>
                                 )}
                                 <button
@@ -808,6 +834,7 @@ export function InventoryView({
                         {canWrite && <div className="grid grid-cols-2 gap-2 pt-1">
                           <button type="button" onClick={() => setMovementModal({ open: true, mode: 'in', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#BBE8D3] bg-[#ECFDF5] text-[#138653] font-bold text-sm cursor-pointer">+ Adicionar</button>
                           <button type="button" onClick={() => setMovementModal({ open: true, mode: 'out', productId: row.product.id })} className="min-h-[44px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] text-[#D14E55] font-bold text-sm cursor-pointer">− Retirar</button>
+                          <button type="button" disabled={resettingCostProductId === row.product.id} onClick={() => void handleResetProductCost(row.product.id, row.product.name)} className="col-span-2 min-h-[40px] rounded-xl border border-[#FECACA] bg-white text-[#B42318] font-semibold text-xs disabled:opacity-50 cursor-pointer">{resettingCostProductId === row.product.id ? 'Zerando custo...' : 'Zerar custo acumulado'}</button>
                         </div>}
                       </>
                     ) : (
