@@ -372,7 +372,7 @@ export function doesTransitionRequireReason(nextStatus: StoreImplementationStatu
 }
 
 export function getAllowedNextStatuses(
-  item: Pick<StoreImplementationRequestRecord, 'status' | 'started_at'>,
+  item: Pick<StoreImplementationRequestRecord, 'status' | 'started_at' | 'homologation_status'>,
 ): StoreImplementationStatus[] {
   const candidates = VALID_STORE_IMPLEMENTATION_TRANSITIONS[item.status] ?? [];
   return candidates.filter((next) => {
