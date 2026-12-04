@@ -28,12 +28,12 @@ import {
   formatDateTimeBr,
 } from '../services/rbac';
 import { getRegisteredSegmentDescriptors } from '../services/segmentRegistry';
+import type { MercadoPagoHealth } from '../services/adminApi';
 import type {
   EstablishmentRecord,
   FinanceSummary,
   PlatformPaymentRecord,
   PlatformRole,
-  MercadoPagoHealth,
 } from '../types/admin';
 
 interface FinanceViewProps {
