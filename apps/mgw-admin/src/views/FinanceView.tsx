@@ -233,7 +233,7 @@ export function FinanceView({
                 : mpHealth?.status === 'healthy' ? 'Mercado Pago configurado; webhook processando eventos'
                 : mpHealth?.status === 'configuration_incomplete' ? 'Configuração de produção incompleta'
                 : mpHealth?.status === 'webhook_secret_missing' ? 'Chave de assinatura do webhook ausente'
-                : mpHealth?.status === 'recent_webhook_error' ? 'Último evento do Mercado Pago apresentou erro'
+                : mpHealth?.status === 'recent_webhook_error' ? 'Falha em notificações recentes do Mercado Pago'
                 : mpHealth?.status === 'awaiting_event' ? 'Configuração presente; aguardando evento recente'
                 : 'Não foi possível confirmar a integração Mercado Pago'}
             </p>
@@ -252,6 +252,10 @@ export function FinanceView({
               ? `Último webhook: ${formatDateTimeBr(mpHealth.lastWebhookAt)} · ${mpHealth.lastWebhookStatus || 'sem status'}`
               : 'Nenhum webhook registrado no histórico consultado.'}
             {typeof mpHealth?.recentWebhookCount === 'number' ? ` · ${mpHealth.recentWebhookCount} evento(s) nos últimos 7 dias` : ''}
+            {typeof mpHealth?.failedWebhookCount === 'number' ? ` · ${mpHealth.failedWebhookCount} falha(s)` : ''}
+            {mpHealth?.lastWebhookSignatureVerified !== null && mpHealth?.lastWebhookSignatureVerified !== undefined
+              ? ` · HMAC ${mpHealth.lastWebhookSignatureVerified ? 'validado' : 'não validado (conferência pela API)'}`
+              : ''}
           </p>
           {mpHealthError && <p className="font-medium">Diagnóstico indisponível: {mpHealthError}</p>}
           <p className="opacity-80">
