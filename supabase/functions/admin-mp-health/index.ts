@@ -76,7 +76,7 @@ Deno.serve(async (req: Request) => {
     let status = "healthy";
     if (!configuredEnvironment || !accessTokenConfigured || !serviceRoleKey) status = "configuration_incomplete";
     else if (!webhookSecretConfigured) status = "webhook_secret_missing";
-    else if (latest && latest.processing_status === "failed") status = "recent_webhook_error";
+    else if (failedWebhookCount > 0) status = "recent_webhook_error";
     else if (!latest || !Number.isFinite(latestAgeMs) || latestAgeMs > 7 * 24 * 60 * 60 * 1000) status = "awaiting_event";
 
     return json({
