@@ -212,17 +212,23 @@ const InstitutionalPageView = lazyNamedComponent(() => import('./components/land
 const LegalDocumentView = lazyNamedComponent(() => import('./components/landing/LegalDocumentView'), 'LegalDocumentView');
 
 
-function lazyNamedComponent(loader: () => Promise<any>, exportName: string) {
-  return lazy(async () => {
+function lazyNamedComponent<
+  TModule extends object,
+  TName extends keyof TModule,
+  TComponent extends ComponentType<any> = Extract<TModule[TName], ComponentType<any>>,
+>(
+  loader: () => Promise<TModule>,
+  exportName: TName,
+) {
+  return lazy<TComponent>(async () => {
     const module = await loader();
-    const component = module[exportName] as ComponentType<any> | undefined;
+    const component = module[exportName] as TComponent | undefined;
     if (!component) {
-      throw new Error(`Componente \"${exportName}\" não encontrado no módulo carregado.`);
+      throw new Error(`Componente "${String(exportName)}" não encontrado no módulo carregado.`);
     }
     return { default: component };
   });
 }
-
 const TENANT_PREF_KEY = 'mgw_active_tenant_id';
 const SOUND_PREF_KEY = 'mgw_order_sound_enabled';
 const PUSH_PREF_KEY = 'mgw_order_push_enabled';
