@@ -24,6 +24,38 @@ DROP INDEX IF EXISTS public.order_push_delivery_logs_order_event_uidx;
 CREATE UNIQUE INDEX order_push_delivery_logs_order_event_uidx
   ON public.order_push_delivery_logs (order_id, event_type);
 
+
+-- Allow the event already emitted by the admin stock-cost revaluation RPC.
+ALTER TABLE public.store_implementation_history
+  DROP CONSTRAINT IF EXISTS chk_store_impl_history_event_type;
+
+ALTER TABLE public.store_implementation_history
+  ADD CONSTRAINT chk_store_impl_history_event_type CHECK (
+    event_type IN (
+      'created',
+      'status_changed',
+      'assigned_admin',
+      'deadline_updated',
+      'notes_updated',
+      'store_data_updated',
+      'store_data_review_requested',
+      'catalog_updated',
+      'initial_stock_configured',
+      'initial_stock_adjusted',
+      'stock_product_config_updated',
+      'stock_packaging_updated',
+      'stock_status_updated',
+      'branding_updated',
+      'branding_promo_banner_updated',
+      'branding_status_updated',
+      'stock_cost_revalued',
+      'homologation_evaluated',
+      'homologation_item_updated',
+      'homologation_approved',
+      'homologation_changes_requested'
+    )
+  );
+
 -- Repair the deployed function without copying/replacing its full body.
 -- The exact source expression is checked to avoid silently changing an
 -- unexpected function version.
