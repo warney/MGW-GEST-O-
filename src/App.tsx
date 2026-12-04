@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { BellRing, X } from 'lucide-react';
 import {
   inspectOrderPushDiagnostics,
@@ -167,40 +167,40 @@ import {
   playNewOrderAlertChime,
   unlockAlertAudio,
 } from './utils/soundAlert';
-import { AdegaDashboardView } from './components/AdegaDashboardView';
-import { AdegaReportsView } from './components/AdegaReportsView';
-import { DashboardView } from './components/DashboardView';
-import { DeliveryCouriersView } from './components/DeliveryCouriersView';
-import { DeliveryCustomersView } from './components/DeliveryCustomersView';
-import { DeliveryDashboardView } from './components/DeliveryDashboardView';
-import { DeliveryDispatchView } from './components/DeliveryDispatchView';
-import { DeliveryRegionsView } from './components/DeliveryRegionsView';
-import { DeliveryFinanceView } from './components/DeliveryFinanceView';
-import { DeliveryReportsView } from './components/DeliveryReportsView';
-import { ExpenseModal } from './components/ExpenseModal';
-import { ExpensesView } from './components/ExpensesView';
-import { LoginScreen } from './components/LoginScreen';
-import { PartnerAccessScreen } from './components/partners/PartnerAccessScreen';
-import { PartnerDashboardView } from './components/partners/PartnerDashboardView';
-import { OfflineIndicator } from './components/OfflineIndicator';
-import { OrdersCenterView } from './components/OrdersCenterView';
-import { PublicMenuView } from './components/PublicMenuView';
-import { PublicOrderTrackingView } from './components/PublicOrderTrackingView';
-import { PasswordRecoveryScreen } from './components/PasswordRecoveryScreen';
-import { ReportsView } from './components/ReportsView';
-import { SaleModal } from './components/SaleModal';
-import { SalesView } from './components/SalesView';
-import { InventoryView } from './components/InventoryView';
-import { OrderPrintModal } from './components/OrderPrintModal';
+const AdegaDashboardView = lazyNamedComponent(() => import('./components/AdegaDashboardView'), 'AdegaDashboardView');
+const AdegaReportsView = lazyNamedComponent(() => import('./components/AdegaReportsView'), 'AdegaReportsView');
+const DashboardView = lazyNamedComponent(() => import('./components/DashboardView'), 'DashboardView');
+const DeliveryCouriersView = lazyNamedComponent(() => import('./components/DeliveryCouriersView'), 'DeliveryCouriersView');
+const DeliveryCustomersView = lazyNamedComponent(() => import('./components/DeliveryCustomersView'), 'DeliveryCustomersView');
+const DeliveryDashboardView = lazyNamedComponent(() => import('./components/DeliveryDashboardView'), 'DeliveryDashboardView');
+const DeliveryDispatchView = lazyNamedComponent(() => import('./components/DeliveryDispatchView'), 'DeliveryDispatchView');
+const DeliveryRegionsView = lazyNamedComponent(() => import('./components/DeliveryRegionsView'), 'DeliveryRegionsView');
+const DeliveryFinanceView = lazyNamedComponent(() => import('./components/DeliveryFinanceView'), 'DeliveryFinanceView');
+const DeliveryReportsView = lazyNamedComponent(() => import('./components/DeliveryReportsView'), 'DeliveryReportsView');
+const ExpenseModal = lazyNamedComponent(() => import('./components/ExpenseModal'), 'ExpenseModal');
+const ExpensesView = lazyNamedComponent(() => import('./components/ExpensesView'), 'ExpensesView');
+const LoginScreen = lazyNamedComponent(() => import('./components/LoginScreen'), 'LoginScreen');
+const PartnerAccessScreen = lazyNamedComponent(() => import('./components/partners/PartnerAccessScreen'), 'PartnerAccessScreen');
+const PartnerDashboardView = lazyNamedComponent(() => import('./components/partners/PartnerDashboardView'), 'PartnerDashboardView');
+const OfflineIndicator = lazyNamedComponent(() => import('./components/OfflineIndicator'), 'OfflineIndicator');
+const OrdersCenterView = lazyNamedComponent(() => import('./components/OrdersCenterView'), 'OrdersCenterView');
+const PublicMenuView = lazyNamedComponent(() => import('./components/PublicMenuView'), 'PublicMenuView');
+const PublicOrderTrackingView = lazyNamedComponent(() => import('./components/PublicOrderTrackingView'), 'PublicOrderTrackingView');
+const PasswordRecoveryScreen = lazyNamedComponent(() => import('./components/PasswordRecoveryScreen'), 'PasswordRecoveryScreen');
+const ReportsView = lazyNamedComponent(() => import('./components/ReportsView'), 'ReportsView');
+const SaleModal = lazyNamedComponent(() => import('./components/SaleModal'), 'SaleModal');
+const SalesView = lazyNamedComponent(() => import('./components/SalesView'), 'SalesView');
+const InventoryView = lazyNamedComponent(() => import('./components/InventoryView'), 'InventoryView');
+const OrderPrintModal = lazyNamedComponent(() => import('./components/OrderPrintModal'), 'OrderPrintModal');
 import { fromSaleRecord, type PrintPaperFormat } from './utils/orderPrint';
-import { SettingsView } from './components/SettingsView';
-import { StoreOnboardingScreen } from './components/StoreOnboardingScreen';
-import { SubscriptionBlockedScreen } from './components/SubscriptionBlockedScreen';
-import { AppShell } from './components/AppShell';
+const SettingsView = lazyNamedComponent(() => import('./components/SettingsView'), 'SettingsView');
+const StoreOnboardingScreen = lazyNamedComponent(() => import('./components/StoreOnboardingScreen'), 'StoreOnboardingScreen');
+const SubscriptionBlockedScreen = lazyNamedComponent(() => import('./components/SubscriptionBlockedScreen'), 'SubscriptionBlockedScreen');
+const AppShell = lazyNamedComponent(() => import('./components/AppShell'), 'AppShell');
 
-import { LandingPageView } from './components/landing/LandingPageView';
-import { InstitutionalPageView } from './components/landing/InstitutionalPageView';
-import { LegalDocumentView } from './components/landing/LegalDocumentView';
+const LandingPageView = lazyNamedComponent(() => import('./components/landing/LandingPageView'), 'LandingPageView');
+const InstitutionalPageView = lazyNamedComponent(() => import('./components/landing/InstitutionalPageView'), 'InstitutionalPageView');
+const LegalDocumentView = lazyNamedComponent(() => import('./components/landing/LegalDocumentView'), 'LegalDocumentView');
 import { isDemoSandboxActive } from './services/demoSandbox';
 import { getSupabaseClient } from './lib/supabase';
 import {
@@ -209,6 +209,18 @@ import {
   parsePublicUrlRoute,
   type PublicUrlRoute,
 } from './utils/publicRoutes';
+
+
+function lazyNamedComponent(loader: () => Promise<any>, exportName: string) {
+  return lazy(async () => {
+    const module = await loader();
+    const component = module[exportName] as ComponentType<any> | undefined;
+    if (!component) {
+      throw new Error(`Componente \"${exportName}\" não encontrado no módulo carregado.`);
+    }
+    return { default: component };
+  });
+}
 
 const TENANT_PREF_KEY = 'mgw_active_tenant_id';
 const SOUND_PREF_KEY = 'mgw_order_sound_enabled';
@@ -239,7 +251,7 @@ function resolveCurrentPublicRoute(): PublicUrlRoute {
   return parsePublicUrlRoute(window.location.pathname, lastPublicMenuSlug);
 }
 
-export default function App() {
+function AppContent() {
   const [publicRoute, setPublicRoute] = useState<PublicUrlRoute>(() =>
     resolveCurrentPublicRoute(),
   );
@@ -2756,5 +2768,20 @@ export default function App() {
         </>
       )}
     </AppShell>
+  );
+}
+
+
+export default function App() {
+  return (
+    <Suspense
+      fallback={(
+        <div className="min-h-screen bg-[#F5F6FA] text-[#778094] flex items-center justify-center text-sm">
+          Carregando MGW Gestão...
+        </div>
+      )}
+    >
+      <AppContent />
+    </Suspense>
   );
 }
