@@ -87,9 +87,12 @@ Deno.serve(async (req: Request) => {
       return json({ received: true, simulated: true, ignored: true });
     }
 
-    // Identify the environment by validating the HMAC against each configured secret.
-    // MP_ENVIRONMENT controls new checkout creation only; it must not disable callbacks
-    // for subscriptions created earlier in the other environment.
+    // Determine the payment environment using a valid HMAC when available.
+    // Mercado Pago legacy/feed notifications may omit x-signature or live_mode.
+    // For payment events only, a canonical lookup with each configured token is
+    // an acceptable fallback: the API response must match the requested ID and
+    // its live_mode must match exactly one token environment. Subscription events
+    // still require HMAC and can never use this fallback.
     const productionSignatureValid = productionSecret
       ? await verifySignature(req, resourceId, productionSecret)
       : false;
@@ -97,37 +100,61 @@ Deno.serve(async (req: Request) => {
       ? await verifySignature(req, resourceId, testSecret)
       : false;
 
-    // Pix payment notifications can be authenticated by a canonical provider lookup
-    // when Mercado Pago does not deliver a usable HMAC header. This fallback is
-    // limited to "payment" events: no subscription/preapproval mutation is allowed
-    // without a valid HMAC. The payment branch below still validates live_mode,
-    // payment ID, Pix method, tenant external_reference, amount and currency against
-    // Mercado Pago's API before writing anything.
     let mpEnvironment: "production" | "test";
+    let accessToken = "";
+    let verifiedPaymentSnapshot: Record<string, unknown> | null = null;
     if (productionSignatureValid !== testSignatureValid) {
       mpEnvironment = productionSignatureValid ? "production" : "test";
-      if (typeof body.live_mode !== "boolean" || body.live_mode !== (mpEnvironment === "production")) {
+      accessToken = mpEnvironment === "production" ? productionToken : testToken;
+      if (typeof body.live_mode === "boolean" && body.live_mode !== (mpEnvironment === "production")) {
         console.warn("[mp-webhook] live_mode incompatível com o segredo que validou a assinatura.");
         return json({ error: "Webhook environment mismatch" }, 409);
       }
-    } else if (eventType === "payment" && typeof body.live_mode === "boolean") {
-      mpEnvironment = body.live_mode ? "production" : "test";
-      console.warn("[mp-webhook] Evento Pix sem HMAC válido; exigindo validação canônica na API do Mercado Pago.");
+    } else if (eventType === "payment") {
+      const candidates: Array<{ environment: "production" | "test"; token: string }> = [
+        { environment: "production", token: productionToken },
+        { environment: "test", token: testToken },
+      ].filter((candidate) => Boolean(candidate.token));
+      const matches: Array<{ environment: "production" | "test"; token: string; payment: Record<string, unknown> }> = [];
+      for (const candidate of candidates) {
+        const response = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(resourceId)}`, {
+          headers: { "Authorization": `Bearer ${candidate.token}`, ...(candidate.environment === "test" ? { "X-scope": "stage" } : {}) },
+        });
+        const snapshot = await response.json().catch(() => ({})) as Record<string, unknown>;
+        if (response.ok && String(snapshot.id || "") === resourceId
+          && typeof snapshot.live_mode === "boolean"
+          && snapshot.live_mode === (candidate.environment === "production")) {
+          matches.push({ ...candidate, payment: snapshot });
+        }
+      }
+      if (matches.length !== 1) {
+        console.warn("[mp-webhook] Notificação Pix sem HMAC: consulta canônica não identificou um único ambiente.");
+        return json({ error: "Could not authenticate payment notification" }, 401);
+      }
+      mpEnvironment = matches[0].environment;
+      accessToken = matches[0].token;
+      verifiedPaymentSnapshot = matches[0].payment;
+      console.info("[mp-webhook] Notificação Pix autenticada por consulta canônica à API do Mercado Pago.");
     } else {
-      console.warn("[mp-webhook] Assinatura ausente, inválida ou ambígua; evento recusado.");
+      console.warn("[mp-webhook] Assinatura ausente, inválida ou ambígua; evento de assinatura recusado.");
       return json({ error: "Invalid signature" }, 401);
     }
-    const accessToken = mpEnvironment === "production" ? productionToken : testToken;
     if (!accessToken) {
       console.error("[mp-webhook] Access Token ausente para o ambiente validado.");
       return json({ error: "Webhook access token not configured" }, 503);
     }
 
     if (eventType === "payment") {
-      const paymentResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(resourceId)}`, {
-        headers: { "Authorization": `Bearer ${accessToken}`, ...(mpEnvironment === "test" ? { "X-scope": "stage" } : {}) },
-      });
-      const payment = await paymentResponse.json().catch(() => ({}));
+      let payment: Record<string, unknown>;
+      if (verifiedPaymentSnapshot) {
+        payment = verifiedPaymentSnapshot;
+      } else {
+        const paymentResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(resourceId)}`, {
+          headers: { "Authorization": `Bearer ${accessToken}`, ...(mpEnvironment === "test" ? { "X-scope": "stage" } : {}) },
+        });
+        payment = await paymentResponse.json().catch(() => ({})) as Record<string, unknown>;
+        if (!paymentResponse.ok || String(payment.id || "") !== resourceId) return json({ error: "Could not verify Pix payment" }, 502);
+      }
       if (!paymentResponse.ok || String(payment.id || "") !== resourceId) return json({ error: "Could not verify Pix payment" }, 502);
       if (typeof payment.live_mode !== "boolean" || payment.live_mode !== (mpEnvironment === "production")) {
         return json({ error: "Pix payment environment mismatch" }, 409);
