@@ -178,6 +178,7 @@ ALTER TABLE public.store_implementation_history
       'branding_updated',
       'branding_promo_banner_updated',
       'branding_status_updated',
+      'stock_cost_revalued',
       'homologation_evaluated',
       'homologation_item_updated',
       'homologation_approved',
