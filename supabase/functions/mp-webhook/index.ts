@@ -201,7 +201,7 @@ Deno.serve(async (req: Request) => {
       const eventId = `pix_payment:${resourceId}:${rawStatus}:${String(payment.date_last_updated || payment.date_created || "")}`;
       const { error: eventError } = await supabase.from("mp_webhook_events").upsert({
         id: eventId, event_type: eventType, action: action || null, resource_id: resourceId, tenant_id: tenantId,
-        signature_verified: true, processing_status: "received",
+        signature_verified: productionSignatureValid !== testSignatureValid, processing_status: "received",
         payload: { id: resourceId, status: paymentStatus, external_reference: tenantId, payment_method: "pix" },
       }, { onConflict: "id" });
       if (eventError) return json({ error: "Could not record Pix webhook event" }, 500);
