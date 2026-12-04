@@ -438,8 +438,9 @@ test('Phase 4 PWA compliance & runtime status: manifest, icons, SW, install UI, 
   assert.match(indexHtml, /name="theme-color" content="#202733"/);
   assert.match(indexHtml, /name="apple-mobile-web-app-capable" content="yes"/);
 
-  const mainTsx = fs.readFileSync(path.join(APP_ROOT, 'src/main.tsx'), 'utf8');
-  assert.match(mainTsx, /virtual:pwa-register/);
+  const pwaPrompt = fs.readFileSync(path.join(APP_ROOT, 'src/components/PwaUpdatePrompt.tsx'), 'utf8');
+  assert.match(pwaPrompt, /virtual:pwa-register/);
+  assert.match(pwaPrompt, /registerSW/);
 
   const adminLayout = fs.readFileSync(path.join(APP_ROOT, 'src/components/AdminLayout.tsx'), 'utf8');
   const adminLogin = fs.readFileSync(path.join(APP_ROOT, 'src/components/AdminLoginScreen.tsx'), 'utf8');
