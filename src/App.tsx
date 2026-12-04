@@ -167,6 +167,17 @@ import {
   playNewOrderAlertChime,
   unlockAlertAudio,
 } from './utils/soundAlert';
+import { fromSaleRecord, type PrintPaperFormat } from './utils/orderPrint';
+
+import { isDemoSandboxActive } from './services/demoSandbox';
+import { getSupabaseClient } from './lib/supabase';
+import {
+  hasAuthCallbackParams,
+  isAuthShellRoute,
+  parsePublicUrlRoute,
+  type PublicUrlRoute,
+} from './utils/publicRoutes';
+
 const AdegaDashboardView = lazyNamedComponent(() => import('./components/AdegaDashboardView'), 'AdegaDashboardView');
 const AdegaReportsView = lazyNamedComponent(() => import('./components/AdegaReportsView'), 'AdegaReportsView');
 const DashboardView = lazyNamedComponent(() => import('./components/DashboardView'), 'DashboardView');
@@ -192,23 +203,13 @@ const SaleModal = lazyNamedComponent(() => import('./components/SaleModal'), 'Sa
 const SalesView = lazyNamedComponent(() => import('./components/SalesView'), 'SalesView');
 const InventoryView = lazyNamedComponent(() => import('./components/InventoryView'), 'InventoryView');
 const OrderPrintModal = lazyNamedComponent(() => import('./components/OrderPrintModal'), 'OrderPrintModal');
-import { fromSaleRecord, type PrintPaperFormat } from './utils/orderPrint';
 const SettingsView = lazyNamedComponent(() => import('./components/SettingsView'), 'SettingsView');
 const StoreOnboardingScreen = lazyNamedComponent(() => import('./components/StoreOnboardingScreen'), 'StoreOnboardingScreen');
 const SubscriptionBlockedScreen = lazyNamedComponent(() => import('./components/SubscriptionBlockedScreen'), 'SubscriptionBlockedScreen');
 const AppShell = lazyNamedComponent(() => import('./components/AppShell'), 'AppShell');
-
 const LandingPageView = lazyNamedComponent(() => import('./components/landing/LandingPageView'), 'LandingPageView');
 const InstitutionalPageView = lazyNamedComponent(() => import('./components/landing/InstitutionalPageView'), 'InstitutionalPageView');
 const LegalDocumentView = lazyNamedComponent(() => import('./components/landing/LegalDocumentView'), 'LegalDocumentView');
-import { isDemoSandboxActive } from './services/demoSandbox';
-import { getSupabaseClient } from './lib/supabase';
-import {
-  hasAuthCallbackParams,
-  isAuthShellRoute,
-  parsePublicUrlRoute,
-  type PublicUrlRoute,
-} from './utils/publicRoutes';
 
 
 function lazyNamedComponent(loader: () => Promise<any>, exportName: string) {
