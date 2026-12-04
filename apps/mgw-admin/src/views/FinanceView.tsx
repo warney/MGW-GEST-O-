@@ -251,7 +251,7 @@ export function FinanceView({
             {mpHealth?.lastWebhookAt
               ? `Último webhook: ${formatDateTimeBr(mpHealth.lastWebhookAt)} · ${mpHealth.lastWebhookStatus || 'sem status'}`
               : 'Nenhum webhook registrado no histórico consultado.'}
-            {typeof mpHealth?.recentWebhookCount === 'number' ? ` · ${mpHealth.recentWebhookCount} evento(s) nos últimos 14 dias` : ''}
+            {typeof mpHealth?.recentWebhookCount === 'number' ? ` · ${mpHealth.recentWebhookCount} evento(s) nos últimos 7 dias` : ''}
           </p>
           {mpHealthError && <p className="font-medium">Diagnóstico indisponível: {mpHealthError}</p>}
           <p className="opacity-80">
