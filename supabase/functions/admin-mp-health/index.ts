@@ -20,7 +20,7 @@ Deno.serve(async (req: Request) => {
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   if (!supabaseUrl || !serviceRoleKey) return json({ error: "Diagnóstico administrativo indisponível." }, 503);
 
-  const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "").trim();
+  const jwt = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!jwt) return json({ error: "Sessão administrativa não encontrada." }, 401);
 
   const admin = createClient(supabaseUrl, serviceRoleKey, {
@@ -49,7 +49,7 @@ Deno.serve(async (req: Request) => {
     const accessTokenConfigured = Boolean((Deno.env.get(isProduction ? "MP_ACCESS_TOKEN" : "MP_ACCESS_TOKEN_TEST") || "").trim());
     const webhookSecretConfigured = Boolean((Deno.env.get(isProduction ? "MP_WEBHOOK_SECRET" : "MP_WEBHOOK_SECRET_TEST") || "").trim());
     const configuredEnvironment = environment === "production" || environment === "test" ? environment : null;
-    const webhookUrl = supabaseUrl.replace(/\\/$/, "") + "/functions/v1/mp-webhook";
+    const webhookUrl = supabaseUrl.replace(/\/$/, "") + "/functions/v1/mp-webhook";
     const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
 
     const [{ data: recentEvents, error: recentError }, { data: latestEvents, error: latestError }] = await Promise.all([
