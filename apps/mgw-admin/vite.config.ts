@@ -8,7 +8,7 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       includeAssets: [
         'icon.svg',
         'apple-touch-icon.png',
@@ -21,7 +21,7 @@ export default defineConfig({
         name: 'MGW Admin — Console da Plataforma',
         short_name: 'MGW Admin',
         description:
-          'Console administrativo para gestão de estabelecimentos, assinaturas, financeiro, suporte e auditoria da plataforma MGW Gestão.',
+          'Console administrativo para gestão de estabelecimentos, assinaturas, financeiro, suporte e auditoria da plataforma MGW Gestão SaaS.',
         theme_color: '#202733',
         background_color: '#000000',
         display: 'standalone',
@@ -29,24 +29,9 @@ export default defineConfig({
         scope: '/',
         lang: 'pt-BR',
         icons: [
-          {
-            src: '/pwa-192x192.png',
-            sizes: '192x192',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: '/pwa-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'any',
-          },
-          {
-            src: '/pwa-maskable-512x512.png',
-            sizes: '512x512',
-            type: 'image/png',
-            purpose: 'maskable',
-          },
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {
@@ -55,52 +40,22 @@ export default defineConfig({
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [/^\/api\//, /^\/rest\//, /^\/auth\//, /^\/functions\//],
         runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
-            handler: 'NetworkOnly',
-          },
+          { urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i, handler: 'NetworkOnly' },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: 'CacheFirst',
-            options: {
-              cacheName: 'mgw-admin-google-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
+            options: { cacheName: 'mgw-admin-google-fonts-cache', expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } },
           },
           {
             urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
             handler: 'CacheFirst',
-            options: {
-              cacheName: 'mgw-admin-gstatic-fonts-cache',
-              expiration: {
-                maxEntries: 10,
-                maxAgeSeconds: 60 * 60 * 24 * 365,
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
+            options: { cacheName: 'mgw-admin-gstatic-fonts-cache', expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 }, cacheableResponse: { statuses: [0, 200] } },
           },
         ],
       },
-      devOptions: {
-        enabled: true,
-        type: 'module',
-      },
+      devOptions: { enabled: true, type: 'module' },
     }),
   ],
-  server: {
-    port: 3001,
-    host: '0.0.0.0',
-  },
-  build: {
-    outDir: 'dist',
-    sourcemap: false,
-  },
+  server: { port: 3001, host: '0.0.0.0' },
+  build: { outDir: 'dist', sourcemap: false },
 });
