@@ -200,6 +200,7 @@ export interface DataSubscriptionsCallbacks {
   onDeliveryRegions?: (regions: DeliveryRegionRecord[]) => void;
   onDeliveryPricingSettings?: (settings: DeliveryPricingSettings) => void;
   onInventory?: (bundle: InventoryDataBundle) => void;
+  onRefreshAvailable?: (refresh: () => Promise<void>) => void;
   onReady: () => void;
   onError: (err: Error) => void;
 }
@@ -1511,6 +1512,8 @@ export function subscribeAllTenantData(
   setForTenant.add(fetchAll);
   supabaseRefreshListeners.set(tenantId, setForTenant);
 
+  // Expõe a recarga completa sem recriar o canal Realtime.
+  callbacks.onRefreshAvailable?.(fetchAll);
   void fetchAll();
 
   let channel = supabase
