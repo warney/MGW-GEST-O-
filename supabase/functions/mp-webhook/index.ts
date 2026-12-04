@@ -102,7 +102,7 @@ Deno.serve(async (req: Request) => {
 
     let mpEnvironment: "production" | "test";
     let accessToken = "";
-    let verifiedPaymentSnapshot: Record<string, unknown> | null = null;
+    let verifiedPaymentSnapshot: Record<string, any> | null = null;
     if (productionSignatureValid !== testSignatureValid) {
       mpEnvironment = productionSignatureValid ? "production" : "test";
       accessToken = mpEnvironment === "production" ? productionToken : testToken;
@@ -115,12 +115,12 @@ Deno.serve(async (req: Request) => {
         { environment: "production", token: productionToken },
         { environment: "test", token: testToken },
       ].filter((candidate) => Boolean(candidate.token));
-      const matches: Array<{ environment: "production" | "test"; token: string; payment: Record<string, unknown> }> = [];
+      const matches: Array<{ environment: "production" | "test"; token: string; payment: Record<string, any> }> = [];
       for (const candidate of candidates) {
         const response = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(resourceId)}`, {
           headers: { "Authorization": `Bearer ${candidate.token}`, ...(candidate.environment === "test" ? { "X-scope": "stage" } : {}) },
         });
-        const snapshot = await response.json().catch(() => ({})) as Record<string, unknown>;
+        const snapshot = await response.json().catch(() => ({})) as Record<string, any>;
         if (response.ok && String(snapshot.id || "") === resourceId
           && typeof snapshot.live_mode === "boolean"
           && snapshot.live_mode === (candidate.environment === "production")) {
@@ -145,17 +145,16 @@ Deno.serve(async (req: Request) => {
     }
 
     if (eventType === "payment") {
-      let payment: Record<string, unknown>;
+      let payment: Record<string, any>;
       if (verifiedPaymentSnapshot) {
         payment = verifiedPaymentSnapshot;
       } else {
         const paymentResponse = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(resourceId)}`, {
           headers: { "Authorization": `Bearer ${accessToken}`, ...(mpEnvironment === "test" ? { "X-scope": "stage" } : {}) },
         });
-        payment = await paymentResponse.json().catch(() => ({})) as Record<string, unknown>;
+        payment = await paymentResponse.json().catch(() => ({})) as Record<string, any>;
         if (!paymentResponse.ok || String(payment.id || "") !== resourceId) return json({ error: "Could not verify Pix payment" }, 502);
       }
-      if (!paymentResponse.ok || String(payment.id || "") !== resourceId) return json({ error: "Could not verify Pix payment" }, 502);
       if (typeof payment.live_mode !== "boolean" || payment.live_mode !== (mpEnvironment === "production")) {
         return json({ error: "Pix payment environment mismatch" }, 409);
       }
