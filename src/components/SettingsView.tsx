@@ -23,6 +23,7 @@ import { resolveTenantSegment } from '../services/segmentEngine';
 import { hasTenantPermission } from '../services/rbacPolicy';
 import { ProductsCombosManager } from './ProductsCombosManager';
 import { TenantDataManagementPanel } from './TenantDataManagementPanel';
+import { AppVersionInfo } from './AppVersionInfo';
 
 interface SettingsViewProps {
   workspaceId: string;
@@ -296,6 +297,7 @@ export function SettingsView({
         />
       ) : activeTab === 'shop' && canManageShopSettings ? (
         <div className="space-y-5">
+        <AppVersionInfo />
         <SettingsAccountCenter tenant={tenant} accountEmail={accountEmail} onLogout={onLogout} onSubscribe={onSubscribe} onSubscribePix={onSubscribePix} />
         {tenant.role === 'owner' && <TenantDataManagementPanel tenantId={workspaceId} tenantName={tenant.name || settings.establishmentName} />}
         <div className="max-w-4xl space-y-4">
