@@ -39,7 +39,7 @@ export function PwaUpdatePrompt() {
   }, []);
 
   return (
-    <div className="fixed bottom-4 right-4 z-[100] flex max-w-[min( calc(100vw-2rem), 24rem)] flex-col items-end gap-2">
+    <div className="fixed bottom-4 right-4 z-[100] flex w-[calc(100vw-2rem)] max-w-sm flex-col items-end gap-2">
       {updateAvailable && (
         <section role="status" aria-live="polite" className="w-full rounded-2xl border border-amber-300 bg-white p-4 text-slate-800 shadow-2xl">
           <h2 className="font-semibold">Nova atualização disponível</h2>
