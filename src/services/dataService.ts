@@ -1039,16 +1039,21 @@ export function subscribeAllTenantData(
       return;
     }
 
+    // Busca somente os itens e eventos dos pedidos carregados, evitando
+    // transferir o histórico inteiro do estabelecimento a cada atualização.
+    const orderIds = typedOrders.map((order) => order.id);
     const [itemsRes, historyRes] = await Promise.all([
       supabase
         .from('online_order_items')
         .select('*')
         .eq('tenant_id', tenantId)
+        .in('order_id', orderIds)
         .order('created_at', { ascending: true }),
       supabase
         .from('online_order_status_history')
         .select('*')
         .eq('tenant_id', tenantId)
+        .in('order_id', orderIds)
         .order('created_at', { ascending: true }),
     ]);
 
@@ -1492,6 +1497,34 @@ export function subscribeAllTenantData(
     });
   };
 
+  // Eventos Realtime podem chegar em sequência (pedido, itens e histórico).
+  // Agrupa leituras simultâneas e executa no máximo uma repetição pendente.
+  const coalesceRefresh = (refresh: () => Promise<void>) => {
+    let inFlight: Promise<void> | null = null;
+    let queued = false;
+
+    return () => {
+      if (inFlight) {
+        queued = true;
+        return inFlight;
+      }
+
+      inFlight = (async () => {
+        do {
+          queued = false;
+          await refresh();
+        } while (queued && active);
+      })().finally(() => {
+        inFlight = null;
+      });
+
+      return inFlight;
+    };
+  };
+
+  const refreshOnlineOrders = coalesceRefresh(fetchOnlineOrders);
+  const refreshInventoryData = coalesceRefresh(fetchInventoryData);
+
   const fetchAll = async () => {
     try {
       await Promise.all([
@@ -1501,12 +1534,12 @@ export function subscribeAllTenantData(
         fetchCombos(),
         fetchSales(),
         fetchExpenses(),
-        fetchOnlineOrders(),
+        refreshOnlineOrders(),
         fetchDeliveryCustomersData(),
         fetchDeliveryCouriersData(),
         fetchDeliveryDispatchesData(),
         fetchDeliveryRegionsData(),
-        fetchInventoryData(),
+        refreshInventoryData(),
       ]);
       if (active) callbacks.onReady();
     } catch (err) {
@@ -1574,7 +1607,7 @@ export function subscribeAllTenantData(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'online_orders', filter: `tenant_id=eq.${tenantId}` },
         () => {
-          void fetchOnlineOrders().catch((e) => active && callbacks.onError(e as Error));
+          void refreshOnlineOrders().catch((e) => active && callbacks.onError(e as Error));
           if (canAccessDelivery) {
             void fetchDeliveryCustomersData().catch(
               (e) => active && callbacks.onError(e as Error),
@@ -1585,12 +1618,12 @@ export function subscribeAllTenantData(
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'online_order_items', filter: `tenant_id=eq.${tenantId}` },
-        () => void fetchOnlineOrders().catch((e) => active && callbacks.onError(e as Error)),
+        () => void refreshOnlineOrders().catch((e) => active && callbacks.onError(e as Error)),
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'online_order_status_history', filter: `tenant_id=eq.${tenantId}` },
-        () => void fetchOnlineOrders().catch((e) => active && callbacks.onError(e as Error)),
+        () => void refreshOnlineOrders().catch((e) => active && callbacks.onError(e as Error)),
       );
   }
 
@@ -1678,7 +1711,7 @@ export function subscribeAllTenantData(
 
   if (canAccessInventory) {
     const refreshInv = () =>
-      void fetchInventoryData().catch((e) => active && callbacks.onError(e as Error));
+      void refreshInventoryData().catch((e) => active && callbacks.onError(e as Error));
     for (const invTable of [
       'inventory_balances',
       'inventory_packaging_conversions',
