@@ -129,6 +129,17 @@ Deno.serve(async (req: Request) => {
       }
       if (matches.length !== 1) {
         console.warn("[mp-webhook] Notificação Pix sem HMAC: consulta canônica não identificou um único ambiente.");
+        const diagnosticClient = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
+        await diagnosticClient.from("mp_webhook_events").upsert({
+          id: `rejected_payment:${resourceId}:${Date.now()}`,
+          event_type: eventType,
+          action: action || null,
+          resource_id: resourceId,
+          signature_verified: false,
+          processing_status: "failed",
+          error_message: "Notificação não autenticada pela assinatura nem pela consulta canônica ao Mercado Pago.",
+          payload: { id: resourceId, type: eventType, authentication: "failed" },
+        }, { onConflict: "id" });
         return json({ error: "Could not authenticate payment notification" }, 401);
       }
       mpEnvironment = matches[0].environment;
@@ -137,6 +148,17 @@ Deno.serve(async (req: Request) => {
       console.info("[mp-webhook] Notificação Pix autenticada por consulta canônica à API do Mercado Pago.");
     } else {
       console.warn("[mp-webhook] Assinatura ausente, inválida ou ambígua; evento de assinatura recusado.");
+      const diagnosticClient = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
+      await diagnosticClient.from("mp_webhook_events").upsert({
+        id: `rejected_subscription:${resourceId}:${Date.now()}`,
+        event_type: eventType,
+        action: action || null,
+        resource_id: resourceId,
+        signature_verified: false,
+        processing_status: "failed",
+        error_message: "Notificação de assinatura recusada: assinatura HMAC inválida ou ausente.",
+        payload: { id: resourceId, type: eventType, authentication: "failed" },
+      }, { onConflict: "id" });
       return json({ error: "Invalid signature" }, 401);
     }
     if (!accessToken) {
