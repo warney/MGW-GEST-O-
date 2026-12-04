@@ -30,8 +30,8 @@ CREATE UNIQUE INDEX order_push_delivery_logs_order_event_uidx
 DO $$
 DECLARE
   v_definition text;
-  v_old text := 'OR coalesce(btrim(items), '''') = ''''';
-  v_new text := 'OR CASE WHEN jsonb_typeof(items) = ''array'' THEN jsonb_array_length(items) = 0 ELSE true END';
+  v_old text := $old$OR coalesce(btrim(items), '') = ''$old$;
+  v_new text := $new$OR CASE WHEN jsonb_typeof(items) = 'array' THEN jsonb_array_length(items) = 0 ELSE true END$new$;
 BEGIN
   SELECT pg_get_functiondef('public._evaluate_store_implementation_homologation(uuid)'::regprocedure)
   INTO v_definition;
