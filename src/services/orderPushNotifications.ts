@@ -11,6 +11,12 @@ import {
   type ServiceWorkerStatusState,
 } from '../utils/orderNotifications';
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
 const VAPID_PUBLIC_KEY =
   'BPf9kCfw3EEmyV9ATJ4LMkc7sc8wjCY4sSuWOiEr-pubGFlcvEabNbdQlXvy-MurJ0V8Hq9sdGDoigGmTCucOBI';
 
@@ -353,8 +359,14 @@ export async function fetchRegisteredPushDevices(
   userId: string,
   currentEndpoint: string | null,
 ): Promise<RegisteredPushDevice[]> {
-  if (!isSupabaseConfigured()) return [];
+  if (!isSupabaseConfigured() || !isUuid(tenantId) || !isUuid(userId)) return [];
   const supabase = getSupabaseClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  // Não consultar RPC/tabela com sessão anônima ou contexto de usuário divergente.
+  if (!session?.user?.id || session.user.id !== userId) return [];
 
   try {
     const { data, error } = await supabase.rpc('get_tenant_push_devices', {
@@ -527,7 +539,9 @@ export async function inspectOrderPushDiagnostics(input: {
   let backend: OrderPushBackendDiagnostics | null = null;
   let recentLogs: OrderPushDeliveryLogEntry[] = [];
 
-  if (isSupabaseConfigured()) {
+  const hasValidTenantContext = isUuid(input.tenantId) && isUuid(input.userId);
+
+  if (isSupabaseConfigured() && hasValidTenantContext) {
     try {
       const diagResult = await callSendOrderPushFunction({
         action: 'diagnose',
