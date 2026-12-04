@@ -405,6 +405,14 @@ export function subscribeAuthSession(
   onChange: (state: AuthResolutionState) => void,
 ): () => void {
   if (isDemoSandboxActive()) {
+    const requestedSegment =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('segment')
+        : null;
+    const isDemoAdega = requestedSegment === 'adega';
+    if (isDemoAdega) {
+      demoMutations.setBusinessSegment('adega');
+    }
     onChange({
       user: {
         uid: 'demo-owner',
@@ -413,9 +421,9 @@ export function subscribeAuthSession(
       },
       tenants: [
         {
-          tenantId: 'mgw_lanches',
-          slug: 'mgw_lanches',
-          name: 'MGW Lanches',
+          tenantId: isDemoAdega ? 'mgw_adega_demo' : 'mgw_lanches',
+          slug: isDemoAdega ? 'mgw-adega-demo' : 'mgw_lanches',
+          name: isDemoAdega ? 'Adega MGW Demo' : 'MGW Lanches',
           role: 'owner',
           isFounderAccount: true,
           billingExempt: true,
@@ -423,7 +431,9 @@ export function subscribeAuthSession(
           graceUntil: null,
           retentionStatus: 'none',
           onboardingCompleted: true,
-          businessSegment: BUSINESS_SEGMENTS.LANCHONETE,
+          businessSegment: isDemoAdega
+            ? BUSINESS_SEGMENTS.ADEGA
+            : BUSINESS_SEGMENTS.LANCHONETE,
           accessAllowed: true,
           accessBlockReason: null,
         },

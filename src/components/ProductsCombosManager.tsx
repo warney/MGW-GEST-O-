@@ -221,6 +221,9 @@ export function ProductsCombosManager({
   const [productModalError, setProductModalError] = useState<string | null>(
     null,
   );
+  const [productModalNotice, setProductModalNotice] = useState<string | null>(
+    null,
+  );
   const [integratedInitialCategory, setIntegratedInitialCategory] = useState<
     string | undefined
   >(undefined);
@@ -545,6 +548,7 @@ export function ProductsCombosManager({
     setCigaretteUnitsPerPackage('20');
     setSelectedAddonGroupIds([]);
     setProductModalError(null);
+    setProductModalNotice(null);
     setProductFormOpen(true);
   }
 
@@ -590,6 +594,7 @@ export function ProductsCombosManager({
     setCigarettePackagePrice(cigarettePackage?.salePrice != null ? String(cigarettePackage.salePrice) : '');
     setCigaretteUnitsPerPackage(cigarettePackage ? String(cigarettePackage.factorToBase) : '20');
     setProductModalError(null);
+    setProductModalNotice(null);
 
     const prelinked = addonGroups
       .filter((g) => g.linkedProductIds.includes(p.id))
@@ -597,7 +602,7 @@ export function ProductsCombosManager({
     setSelectedAddonGroupIds(prelinked);
     setProductFormOpen(true);
 
-    if (workspaceId) {
+    if (workspaceId && !isDemoSandboxActive()) {
       void getSupabaseClient()
         .from('product_addon_groups')
         .select('group_id')
@@ -611,12 +616,17 @@ export function ProductsCombosManager({
     }
   }
 
-  async function handleSaveProduct(e: React.FormEvent) {
+  async function handleSaveProduct(
+    e: React.FormEvent,
+    options?: { keepOpen?: boolean },
+  ) {
     e.preventDefault();
     if (savingProduct || uploadingProdImage) return;
     setProductModalError(null);
+    setProductModalNotice(null);
 
     let payload: ProductInput;
+    let savedLabelForNotice = prodName.trim();
     if (isAdega) {
       try {
         payload = validateUniversalProductInput(
@@ -656,13 +666,23 @@ export function ProductsCombosManager({
       }
     } else {
       const cleanName = prodName.trim();
+      savedLabelForNotice = cleanName;
       const parsedPrice = Number(String(prodPrice).replace(',', '.'));
+      const cleanDescription = prodDescription.trim();
+      const hasCostDraft = prodCostPrice.trim().length > 0;
+      const parsedCost = hasCostDraft
+        ? Number(String(prodCostPrice).replace(',', '.'))
+        : 0;
       if (!cleanName) {
         setProductModalError('Informe o nome do produto.');
         return;
       }
       if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
         setProductModalError('Informe um preço válido para o produto.');
+        return;
+      }
+      if (hasCostDraft && (!Number.isFinite(parsedCost) || parsedCost < 0)) {
+        setProductModalError('Informe um custo estimado válido (ou deixe em branco).');
         return;
       }
 
@@ -675,6 +695,12 @@ export function ProductsCombosManager({
         imageUrl: prodImageUrl,
         imagePath: prodImagePath,
       };
+      if (cleanDescription || editingProduct?.description !== undefined) {
+        legacyOverrides.description = cleanDescription;
+      }
+      if (hasCostDraft || editingProduct?.costPrice !== undefined) {
+        legacyOverrides.costPrice = parsedCost;
+      }
       payload = editingProduct
         ? buildProductInputFromRecord(editingProduct, legacyOverrides)
         : legacyOverrides;
@@ -742,7 +768,7 @@ export function ProductsCombosManager({
         if (savePackageError) throw savePackageError;
       }
 
-      if (workspaceId) {
+      if (workspaceId && !isDemoSandboxActive()) {
         const supabase = getSupabaseClient();
         const { error: clearLinksError } = await supabase
           .from('product_addon_groups')
@@ -765,10 +791,27 @@ export function ProductsCombosManager({
           if (linkError) throw linkError;
         }
         await refreshCustomCatalog();
+      } else if (isDemoSandboxActive()) {
+        await refreshCustomCatalog();
       }
 
-      setProductFormOpen(false);
-      setEditingProduct(null);
+      if (options?.keepOpen && !editingProduct) {
+        setDraftProductId(generateDraftEntityId('prod'));
+        setProdName('');
+        setProdPrice('');
+        setProdCostPrice('');
+        setProdDescription('');
+        setProdImageUrl('');
+        setProdImagePath('');
+        setProdActive(true);
+        setSelectedAddonGroupIds([]);
+        setProductModalNotice(
+          `"${savedLabelForNotice || 'Produto'}" cadastrado! Preencha o próximo.`,
+        );
+      } else {
+        setProductFormOpen(false);
+        setEditingProduct(null);
+      }
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Erro ao salvar produto.';
@@ -846,9 +889,9 @@ export function ProductsCombosManager({
     setComboFormOpen(true);
   }
 
-  function handleAddProductToCombo() {
-    if (!selectedProdToAdd) return;
-    const prod = products.find((p) => p.id === selectedProdToAdd);
+  function addProductIdToCombo(productId: string) {
+    if (!productId) return;
+    const prod = products.find((p) => p.id === productId);
     if (!prod) return;
 
     setComboItems((prev) => {
@@ -868,6 +911,10 @@ export function ProductsCombosManager({
         },
       ];
     });
+  }
+
+  function handleAddProductToCombo() {
+    addProductIdToCombo(selectedProdToAdd);
   }
 
   function handleUpdateComboItemQty(productId: string, delta: number) {
@@ -3028,12 +3075,24 @@ export function ProductsCombosManager({
           }
           saving={savingProduct}
           errorMessage={productModalError}
+          inlineNotice={productModalNotice}
           onClose={() => {
             setProductFormOpen(false);
             setEditingProduct(null);
             setProductModalError(null);
+            setProductModalNotice(null);
           }}
           onSubmit={(e) => void handleSaveProduct(e)}
+          onSaveAndAddAnother={() =>
+            void handleSaveProduct(
+              { preventDefault: () => {} } as React.FormEvent,
+              { keepOpen: true },
+            )
+          }
+          onOpenCreateAddonGroup={() => {
+            setProductFormOpen(false);
+            openNewAddonGroupModal();
+          }}
           prodDescription={prodDescription}
           onProdDescriptionChange={setProdDescription}
           prodInternalCode={prodInternalCode}
@@ -3144,6 +3203,7 @@ export function ProductsCombosManager({
           selectedProdToAdd={selectedProdToAdd}
           onSelectedProdToAddChange={setSelectedProdToAdd}
           onAddProductToCombo={handleAddProductToCombo}
+          onAddSpecificProduct={addProductIdToCombo}
           onUpdateComboItemQty={handleUpdateComboItemQty}
           saving={savingCombo}
           errorMessage={comboModalError}

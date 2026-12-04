@@ -11,6 +11,7 @@ import {
   Loader2,
   Package,
   Plus,
+  ScanBarcode,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
@@ -52,6 +53,14 @@ import {
   PRODUCT_VOLUME_UNITS,
   PRODUCT_VOLUME_UNIT_LABELS,
 } from '../../utils/universalProducts';
+import {
+  ADEGA_PACK_SIZE_PRESETS,
+  ADEGA_STOCK_QUICK_INCREMENTS,
+  ADEGA_VOLUME_PRESETS,
+  buildAdegaCategoryChips,
+  buildDualPackDefaults,
+  incrementInitialStockDraft,
+} from '../../utils/adegaFormHelpers';
 import { ImageUploadField } from '../ImageUploadField';
 
 type EditModalTab = 'info' | 'stock' | 'advanced';
@@ -136,12 +145,14 @@ export function AdegaIntegratedProductModal({
   const [cigarettePackagePrice, setCigarettePackagePrice] = useState('');
   const [cigaretteUnitsPerPackage, setCigaretteUnitsPerPackage] = useState('20');
 
-  // Configuracoes avancadas
+  // Configuracoes avancadas & detalhes extras
   const [showAdvancedInCreate, setShowAdvancedInCreate] = useState(false);
+  const [showExtraAdvancedDetails, setShowExtraAdvancedDetails] = useState(false);
   const [costPrice, setCostPrice] = useState('');
   const [revalueExistingStock, setRevalueExistingStock] = useState(false);
   const [brand, setBrand] = useState('');
   const [barcode, setBarcode] = useState('');
+  const [barcodeScanHint, setBarcodeScanHint] = useState<string | null>(null);
   const [internalCode, setInternalCode] = useState('');
   const [volumeValue, setVolumeValue] = useState('');
   const [volumeUnit, setVolumeUnit] = useState('');
@@ -153,9 +164,10 @@ export function AdegaIntegratedProductModal({
   const [allowNegativeStock, setAllowNegativeStock] = useState(false);
   const [expiryDate, setExpiryDate] = useState('');
 
-  // Conversao de embalagem opcional & fornecedor
+  // Conversao de embalagem opcional (Fardo/Caixa) & fornecedor
+  const [sellByPackAlso, setSellByPackAlso] = useState(false);
   const [packagingLabel, setPackagingLabel] = useState('');
-  const [packagingType, setPackagingType] = useState<string>('pacote');
+  const [packagingType, setPackagingType] = useState<string>('fardo');
   const [packagingFactor, setPackagingFactor] = useState('');
   const [packagingSalePrice, setPackagingSalePrice] = useState('');
   const [packagingIsDefaultPurchase, setPackagingIsDefaultPurchase] = useState(true);
@@ -195,6 +207,11 @@ export function AdegaIntegratedProductModal({
     add(category);
     return merged;
   }, [selectableCategories, sessionCategories, category]);
+
+  const categoryChips = useMemo(
+    () => buildAdegaCategoryChips(categoryOptions, category),
+    [categoryOptions, category],
+  );
 
   const currentBalance = useMemo(() => {
     if (!editingProduct) return null;
@@ -284,8 +301,9 @@ export function AdegaIntegratedProductModal({
       const firstConv =
         linkedConvs.find((c) => c !== cigCarteira) ?? linkedConvs[0];
       if (firstConv && firstConv !== cigCarteira) {
+        setSellByPackAlso(true);
         setPackagingLabel(firstConv.packageLabel);
-        setPackagingType(firstConv.packageType || 'pacote');
+        setPackagingType(firstConv.packageType || 'fardo');
         setPackagingFactor(String(firstConv.factorToBase));
         setPackagingSalePrice(
           firstConv.salePrice !== null && firstConv.salePrice !== undefined
@@ -294,12 +312,15 @@ export function AdegaIntegratedProductModal({
         );
         setPackagingIsDefaultPurchase(firstConv.isDefaultPurchase);
       } else {
+        setSellByPackAlso(false);
         setPackagingLabel('');
-        setPackagingType('pacote');
+        setPackagingType('fardo');
         setPackagingFactor('');
         setPackagingSalePrice('');
         setPackagingIsDefaultPurchase(true);
       }
+      setShowExtraAdvancedDetails(false);
+      setBarcodeScanHint(null);
 
       const prefLink =
         productSuppliers.find(
@@ -333,6 +354,8 @@ export function AdegaIntegratedProductModal({
       setCigarettePackagePrice('');
       setCigaretteUnitsPerPackage('20');
       setShowAdvancedInCreate(false);
+      setShowExtraAdvancedDetails(false);
+      setBarcodeScanHint(null);
       setCostPrice('');
       setRevalueExistingStock(false);
       setBrand('');
@@ -347,8 +370,9 @@ export function AdegaIntegratedProductModal({
       setMinStockQty('0');
       setAllowNegativeStock(false);
       setExpiryDate('');
+      setSellByPackAlso(false);
       setPackagingLabel('');
-      setPackagingType('pacote');
+      setPackagingType('fardo');
       setPackagingFactor('');
       setPackagingSalePrice('');
       setPackagingIsDefaultPurchase(true);
@@ -391,6 +415,19 @@ export function AdegaIntegratedProductModal({
   const isCigaretteCategory = normalizedCatNorm === 'cigarros';
   const showCigaretteDualHelper =
     isCigaretteCategory && effectiveSaleUnit === 'unidade';
+  const showBeveragePackHelper =
+    !showCigaretteDualHelper &&
+    (effectiveSaleUnit === 'unidade' ||
+      effectiveSaleUnit === 'lata' ||
+      effectiveSaleUnit === 'garrafa' ||
+      effectiveSaleUnit === 'long_neck');
+
+  const activeVolumePresetId =
+    ADEGA_VOLUME_PRESETS.find(
+      (preset) =>
+        preset.volumeValue === volumeValue.trim() &&
+        preset.volumeUnit === volumeUnit.trim().toLowerCase(),
+    )?.id ?? null;
 
   const parsedPricePreview = parseLocaleDecimalInput(unitPrice);
   const parsedCostPreview = costPrice.trim()
@@ -463,6 +500,7 @@ export function AdegaIntegratedProductModal({
     setCostPrice('');
     setBrand('');
     setBarcode('');
+    setBarcodeScanHint(null);
     setInternalCode('');
     setVolumeValue('');
     setVolumeUnit('');
@@ -476,6 +514,7 @@ export function AdegaIntegratedProductModal({
     setSellCigaretteByPackAlso(false);
     setCigarettePackagePrice('');
     setCigaretteUnitsPerPackage('20');
+    setSellByPackAlso(false);
     setPackagingLabel('');
     setPackagingFactor('');
     setPackagingSalePrice('');
@@ -755,6 +794,23 @@ export function AdegaIntegratedProductModal({
     }
   }
 
+  async function handleBarcodeFocusHint() {
+    setBarcodeScanHint(null);
+    const barcodeInput = document.getElementById('adega-adv-barcode');
+    barcodeInput?.focus();
+    const hasNativeDetector =
+      typeof window !== 'undefined' && 'BarcodeDetector' in window;
+    if (!hasNativeDetector) {
+      setBarcodeScanHint(
+        'Leitor USB/Bluetooth preenche aqui automaticamente, ou digite os 8 a 14 dígitos.',
+      );
+      return;
+    }
+    setBarcodeScanHint(
+      'Aponte o leitor USB/Bluetooth ou informe os 8 a 14 dígitos do código EAN.',
+    );
+  }
+
   return createPortal(
     <div
       role="dialog"
@@ -765,14 +821,14 @@ export function AdegaIntegratedProductModal({
       }}
       className="fixed inset-0 z-50 bg-[#172033]/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="w-full max-w-2xl max-h-[94vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col overflow-hidden">
+      <div className="mgw-app-theme w-full max-w-2xl max-h-[94vh] border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-xl flex flex-col overflow-hidden">
         {/* Header */}
         <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-start justify-between gap-3 shrink-0 bg-white">
           <div className="min-w-0">
             <h2 className="font-display text-base sm:text-lg font-extrabold text-[#172033] truncate">
               {isEditMode
-                ? `Editar produto · ${editingProduct?.name}`
-                : 'Cadastrar produto (Cardápio + Estoque)'}
+                ? `Editar · ${editingProduct?.name}`
+                : 'Cadastrar Produto'}
             </h2>
             <p className="text-xs text-[#778094] mt-0.5">
               {isEditMode
@@ -832,7 +888,7 @@ export function AdegaIntegratedProductModal({
             e.preventDefault();
             void handleSubmitAction('finish');
           }}
-          className="flex-1 overflow-y-auto px-5 py-4 space-y-4"
+          className="flex-1 overflow-y-auto bg-white px-5 py-4 space-y-4"
         >
           {inlineSuccess && (
             <div
@@ -864,8 +920,8 @@ export function AdegaIntegratedProductModal({
           {/* ==================== INFO SECTION (CREATE OR EDIT TAB 1) ==================== */}
           {(!isEditMode || activeEditTab === 'info') && (
             <div className="space-y-4">
-              {/* Categoria com criacao inline */}
-              <div className="space-y-1.5">
+              {/* Categoria com atalhos rapidos + criacao inline */}
+              <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label
                     htmlFor="adega-prod-category"
@@ -916,23 +972,53 @@ export function AdegaIntegratedProductModal({
                     </button>
                   </div>
                 ) : (
-                  <select
-                    id="adega-prod-category"
-                    value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="mgw-input"
-                  >
-                    {categoryOptions.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <select
+                      id="adega-prod-category"
+                      value={category}
+                      onChange={(e) => setCategory(e.target.value)}
+                      className="mgw-input"
+                    >
+                      {categoryOptions.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+
+                    {categoryChips.length > 1 && (
+                      <div
+                        role="group"
+                        aria-label="Atalhos de categoria"
+                        className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                      >
+                        {categoryChips.map((chip) => {
+                          const isSelected =
+                            chip.trim().toLowerCase() ===
+                            category.trim().toLowerCase();
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => setCategory(chip)}
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                                  : 'bg-[#F7F8FC] border-[#E8EAF0] text-[#4B5563] hover:border-[#D5D9E4] hover:text-[#172033]'
+                              }`}
+                            >
+                              {chip}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
-              {/* Nome do produto */}
-              <div className="space-y-1.5">
+              {/* Nome do produto + Volume rapido de adega */}
+              <div className="space-y-2">
                 <label
                   htmlFor="adega-prod-name"
                   className="block text-xs font-semibold text-[#172033]"
@@ -947,32 +1033,123 @@ export function AdegaIntegratedProductModal({
                   maxLength={80}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Ex.: Gin Rocks 1L, Heineken Long Neck, Gelo 5kg..."
+                  placeholder="Ex.: Gin Rocks 1L, Heineken Long Neck, Gelo 5kg"
                   className="mgw-input"
                 />
+
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-0.5">
+                  <span className="text-[11px] font-medium text-[#778094] shrink-0">
+                    Volume:
+                  </span>
+                  {ADEGA_VOLUME_PRESETS.map((preset) => {
+                    const isSelected = activeVolumePresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          if (isSelected) {
+                            setVolumeValue('');
+                            setVolumeUnit('');
+                          } else {
+                            setVolumeValue(preset.volumeValue);
+                            setVolumeUnit(preset.volumeUnit);
+                          }
+                        }}
+                        className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-semibold font-mono tabular-nums border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          isSelected
+                            ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                            : 'bg-white border-[#E8EAF0] text-[#4B5563] hover:border-[#D5D9E4] hover:text-[#172033]'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Preco + Unidade de venda */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="adega-prod-price"
-                    className="block text-xs font-semibold text-[#172033]"
-                  >
-                    Preço de venda (R$) *
-                  </label>
-                  <input
-                    id="adega-prod-price"
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={unitPrice}
-                    onChange={(e) => setUnitPrice(e.target.value)}
-                    placeholder="Ex.: 45,00"
-                    className="mgw-input font-mono tabular-nums"
-                  />
+              {/* Preco de venda + Custo unitario + Margem ao vivo */}
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="adega-prod-price"
+                      className="block text-xs font-semibold text-[#172033]"
+                    >
+                      Preço de venda (R$) *
+                    </label>
+                    <input
+                      id="adega-prod-price"
+                      type="text"
+                      inputMode="decimal"
+                      required
+                      value={unitPrice}
+                      onChange={(e) => setUnitPrice(e.target.value)}
+                      placeholder="Ex.: 45,00"
+                      className="mgw-input font-mono tabular-nums"
+                    />
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="adega-prod-cost"
+                      className="block text-xs font-semibold text-[#172033]"
+                    >
+                      Custo unitário (R$)
+                    </label>
+                    <input
+                      id="adega-prod-cost"
+                      type="text"
+                      inputMode="decimal"
+                      value={costPrice}
+                      onChange={(e) => setCostPrice(e.target.value)}
+                      placeholder="Ex.: 28,00"
+                      className="mgw-input font-mono tabular-nums"
+                    />
+                  </div>
                 </div>
 
+                {financialsPreview.hasValidCost && (
+                  <div className="rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                    <span className="text-[#778094]">
+                      Lucro unitário:{' '}
+                      <strong
+                        className={
+                          (financialsPreview.grossProfitPerUnit ?? 0) >= 0
+                            ? 'text-[#16A36A]'
+                            : 'text-[#E35D62]'
+                        }
+                      >
+                        {formatCurrencyBRL(financialsPreview.grossProfitPerUnit ?? 0)}
+                      </strong>
+                    </span>
+                    {financialsPreview.marginPercent !== null && (
+                      <span className="text-[#172033] font-bold">
+                        Margem: {financialsPreview.marginPercent.toFixed(1)}%
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {isEditMode && (
+                  <label className="flex items-start gap-2 rounded-xl border border-[#F0D98A] bg-[#FFF9E8] p-3 text-xs text-[#72510A] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={revalueExistingStock}
+                      onChange={(e) => setRevalueExistingStock(e.target.checked)}
+                      className="mt-0.5 accent-[#F5B900]"
+                    />
+                    <span>
+                      <strong className="block">Reavaliar o estoque atual pelo novo custo</strong>
+                      Atualiza o custo médio de todo o saldo disponível sem alterar a quantidade nem o histórico.
+                    </span>
+                  </label>
+                )}
+              </div>
+
+              {/* Unidade de venda */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <label
                     htmlFor="adega-prod-sale-unit"
@@ -994,23 +1171,63 @@ export function AdegaIntegratedProductModal({
                     <option value="__custom__">Outra unidade...</option>
                   </select>
                 </div>
+
+                {saleUnitChoice === '__custom__' ? (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="adega-prod-custom-unit"
+                      className="block text-xs font-semibold text-[#172033]"
+                    >
+                      Unidade personalizada
+                    </label>
+                    <input
+                      id="adega-prod-custom-unit"
+                      type="text"
+                      maxLength={40}
+                      value={customSaleUnit}
+                      onChange={(e) => setCustomSaleUnit(e.target.value)}
+                      placeholder="Ex.: Dose, Balde, Engradado"
+                      className="mgw-input"
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="adega-prod-brand"
+                      className="block text-xs font-semibold text-[#172033]"
+                    >
+                      Marca (opcional)
+                    </label>
+                    <input
+                      id="adega-prod-brand"
+                      type="text"
+                      list="adega-brand-datalist"
+                      maxLength={80}
+                      value={brand}
+                      onChange={(e) => setBrand(e.target.value)}
+                      placeholder="Ex.: Heineken, Rocks, Red Bull"
+                      className="mgw-input"
+                    />
+                  </div>
+                )}
               </div>
 
               {saleUnitChoice === '__custom__' && (
                 <div className="space-y-1.5">
                   <label
-                    htmlFor="adega-prod-custom-unit"
+                    htmlFor="adega-prod-brand-custom"
                     className="block text-xs font-semibold text-[#172033]"
                   >
-                    Nome da unidade personalizada
+                    Marca (opcional)
                   </label>
                   <input
-                    id="adega-prod-custom-unit"
+                    id="adega-prod-brand-custom"
                     type="text"
-                    maxLength={40}
-                    value={customSaleUnit}
-                    onChange={(e) => setCustomSaleUnit(e.target.value)}
-                    placeholder="Ex.: Dose, Balde, Engradado, Combo..."
+                    list="adega-brand-datalist"
+                    maxLength={80}
+                    value={brand}
+                    onChange={(e) => setBrand(e.target.value)}
+                    placeholder="Ex.: Heineken, Rocks, Red Bull"
                     className="mgw-input"
                   />
                 </div>
@@ -1037,7 +1254,7 @@ export function AdegaIntegratedProductModal({
                   </label>
 
                   {sellCigaretteByPackAlso && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="grid grid-cols-2 gap-3 pt-1">
                       <div className="space-y-1">
                         <label
                           htmlFor="adega-cig-pack-price"
@@ -1077,6 +1294,130 @@ export function AdegaIntegratedProductModal({
                 </div>
               )}
 
+              {/* Helper rapido Fardo / Caixa para bebidas */}
+              {showBeveragePackHelper && (
+                <div className="rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] p-3.5 space-y-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={sellByPackAlso}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSellByPackAlso(checked);
+                        if (checked) {
+                          if (!packagingFactor.trim() && !packagingLabel.trim()) {
+                            const defaults = buildDualPackDefaults(12);
+                            setPackagingLabel(defaults.label);
+                            setPackagingType(defaults.packageType);
+                            setPackagingFactor('12');
+                          }
+                        } else {
+                          setPackagingLabel('');
+                          setPackagingFactor('');
+                          setPackagingSalePrice('');
+                        }
+                      }}
+                      className="mt-0.5 w-4 h-4 accent-[#F5B900]"
+                    />
+                    <span className="text-xs text-[#172033]">
+                      <strong className="block font-bold">
+                        Também vender por fardo ou caixa fechada?
+                      </strong>
+                      <span className="text-[11px] text-[#778094]">
+                        Opcional — cria a opção fechada (ex.: Fardo c/ 12) com baixa automática no mesmo estoque.
+                      </span>
+                    </span>
+                  </label>
+
+                  {sellByPackAlso && (
+                    <div className="space-y-2.5 pt-1 border-t border-[#E8EAF0]">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-[#778094]">
+                          Tamanho:
+                        </span>
+                        {ADEGA_PACK_SIZE_PRESETS.map((size) => {
+                          const activeSize =
+                            Math.round(parseLocaleDecimalInput(packagingFactor)) === size;
+                          return (
+                            <button
+                              key={size}
+                              type="button"
+                              onClick={() => {
+                                const defaults = buildDualPackDefaults(size);
+                                setPackagingFactor(String(size));
+                                setPackagingLabel(defaults.label);
+                                setPackagingType(defaults.packageType);
+                              }}
+                              className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-bold font-mono tabular-nums border cursor-pointer transition-colors ${
+                                activeSize
+                                  ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                                  : 'bg-white border-[#E8EAF0] text-[#4B5563] hover:border-[#D5D9E4]'
+                              }`}
+                            >
+                              {size}x
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <div className="space-y-1 col-span-2 sm:col-span-1">
+                          <label
+                            htmlFor="adega-pack-label"
+                            className="block text-[11px] font-semibold text-[#172033]"
+                          >
+                            Nome da embalagem
+                          </label>
+                          <input
+                            id="adega-pack-label"
+                            type="text"
+                            maxLength={60}
+                            value={packagingLabel}
+                            onChange={(e) => setPackagingLabel(e.target.value)}
+                            placeholder="Ex.: Fardo c/ 12"
+                            className="mgw-input text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="adega-pack-factor"
+                            className="block text-[11px] font-semibold text-[#172033]"
+                          >
+                            Qtd dentro
+                          </label>
+                          <input
+                            id="adega-pack-factor"
+                            type="text"
+                            inputMode="decimal"
+                            value={packagingFactor}
+                            onChange={(e) => setPackagingFactor(e.target.value)}
+                            placeholder="12"
+                            className="mgw-input font-mono tabular-nums text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="adega-pack-sale-price"
+                            className="block text-[11px] font-semibold text-[#172033]"
+                          >
+                            Preço fechado (R$)
+                          </label>
+                          <input
+                            id="adega-pack-sale-price"
+                            type="text"
+                            inputMode="decimal"
+                            value={packagingSalePrice}
+                            onChange={(e) => setPackagingSalePrice(e.target.value)}
+                            placeholder="Opcional"
+                            className="mgw-input font-mono tabular-nums text-xs"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Controle de Estoque + Quantidade inicial (SOMENTE MODO CRIACAO) */}
               {!isEditMode && (
                 <div className="rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] p-4 space-y-3">
@@ -1087,8 +1428,8 @@ export function AdegaIntegratedProductModal({
                       </p>
                       <p className="text-[11px] text-[#778094] mt-0.5">
                         {trackStock
-                          ? 'O saldo será baixado automaticamente nas vendas, combos e pedidos do cardápio.'
-                          : 'Continua ativo no Cardápio Digital e PDV sem exigir saldo nem gerar baixa automática.'}
+                          ? 'Baixa automática nas vendas, combos e pedidos do cardápio.'
+                          : 'Disponível para venda sem exigir saldo nem gerar baixa.'}
                       </p>
                     </div>
                     <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
@@ -1106,14 +1447,42 @@ export function AdegaIntegratedProductModal({
                   </div>
 
                   {trackStock && (
-                    <div className="space-y-3 pt-2 border-t border-[#E8EAF0]">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="space-y-1">
+                    <div className="space-y-3 pt-2.5 border-t border-[#E8EAF0]">
+                      {/* Modo da contagem inicial */}
+                      <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-white border border-[#E8EAF0]">
+                        <button
+                          type="button"
+                          onClick={() => setInitialStockCountMode('base')}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                            initialStockCountMode === 'base'
+                              ? 'bg-[#FFFBEB] text-[#172033] border border-[#F5B900]'
+                              : 'text-[#778094] hover:text-[#172033] border border-transparent'
+                          }`}
+                        >
+                          {formatSaleUnitLabel(effectiveSaleUnit)} (1x)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setInitialStockCountMode('pack')}
+                          className={`min-h-[36px] px-2.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                            initialStockCountMode === 'pack'
+                              ? 'bg-[#FFFBEB] text-[#172033] border border-[#F5B900]'
+                              : 'text-[#778094] hover:text-[#172033] border border-transparent'
+                          }`}
+                        >
+                          Caixa / Fardo
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col sm:flex-row sm:items-end gap-2.5">
+                        <div className="flex-1 space-y-1">
                           <label
                             htmlFor="adega-prod-initial-stock"
                             className="block text-xs font-semibold text-[#172033]"
                           >
-                            Estoque inicial atual
+                            {initialStockCountMode === 'pack'
+                              ? 'Quantas caixas / fardos no estoque?'
+                              : 'Estoque inicial atual'}
                           </label>
                           <input
                             id="adega-prod-initial-stock"
@@ -1126,73 +1495,101 @@ export function AdegaIntegratedProductModal({
                           />
                         </div>
 
-                        <div className="space-y-1">
-                          <label
-                            htmlFor="adega-prod-init-mode"
-                            className="block text-xs font-semibold text-[#172033]"
-                          >
-                            Unidade da contagem
-                          </label>
-                          <select
-                            id="adega-prod-init-mode"
-                            value={initialStockCountMode}
-                            onChange={(e) =>
-                              setInitialStockCountMode(
-                                e.target.value === 'pack' ? 'pack' : 'base',
-                              )
-                            }
-                            className="mgw-input"
-                          >
-                            <option value="base">
-                              {formatSaleUnitLabel(effectiveSaleUnit)} (1x)
-                            </option>
-                            <option value="pack">Caixa / Fardo / Pacote fechado</option>
-                          </select>
-                        </div>
+                        {initialStockCountMode === 'base' && (
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {ADEGA_STOCK_QUICK_INCREMENTS.map((delta) => (
+                              <button
+                                key={delta}
+                                type="button"
+                                onClick={() =>
+                                  setInitialStock((prev) =>
+                                    incrementInitialStockDraft(prev, delta),
+                                  )
+                                }
+                                className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E8EAF0] hover:border-[#F5B900] text-xs font-bold font-mono tabular-nums text-[#172033] cursor-pointer transition-colors"
+                              >
+                                +{delta}
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
                       {initialStockCountMode === 'pack' && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div className="space-y-1">
-                            <label
-                              htmlFor="adega-init-pack-label"
-                              className="block text-[11px] font-semibold text-[#172033]"
-                            >
-                              Nome da embalagem de contagem
-                            </label>
-                            <input
-                              id="adega-init-pack-label"
-                              type="text"
-                              maxLength={40}
-                              value={initialStockPackLabel}
-                              onChange={(e) => setInitialStockPackLabel(e.target.value)}
-                              placeholder="Ex.: Caixa, Fardo"
-                              className="mgw-input text-xs"
-                            />
+                        <div className="space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-[#778094]">
+                              Unidades por caixa/fardo:
+                            </span>
+                            {ADEGA_PACK_SIZE_PRESETS.map((size) => {
+                              const isCurrent =
+                                Math.round(
+                                  parseLocaleDecimalInput(initialStockPackFactor),
+                                ) === size;
+                              return (
+                                <button
+                                  key={size}
+                                  type="button"
+                                  onClick={() => {
+                                    setInitialStockPackFactor(String(size));
+                                    setInitialStockPackLabel(
+                                      size >= 15 ? 'Caixa' : 'Fardo',
+                                    );
+                                  }}
+                                  className={`min-h-[32px] px-2.5 rounded-lg text-xs font-bold font-mono tabular-nums border cursor-pointer transition-colors ${
+                                    isCurrent
+                                      ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                                      : 'bg-white border-[#E8EAF0] text-[#4B5563] hover:border-[#D5D9E4]'
+                                  }`}
+                                >
+                                  {size}x
+                                </button>
+                              );
+                            })}
                           </div>
-                          <div className="space-y-1">
-                            <label
-                              htmlFor="adega-init-pack-factor"
-                              className="block text-[11px] font-semibold text-[#172033]"
-                            >
-                              Quantas {formatSaleUnitLabel(effectiveSaleUnit)} vêm dentro?
-                            </label>
-                            <input
-                              id="adega-init-pack-factor"
-                              type="text"
-                              inputMode="decimal"
-                              value={initialStockPackFactor}
-                              onChange={(e) => setInitialStockPackFactor(e.target.value)}
-                              className="mgw-input font-mono tabular-nums text-xs"
-                            />
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="adega-init-pack-label"
+                                className="block text-[11px] font-semibold text-[#172033]"
+                              >
+                                Embalagem
+                              </label>
+                              <input
+                                id="adega-init-pack-label"
+                                type="text"
+                                maxLength={40}
+                                value={initialStockPackLabel}
+                                onChange={(e) => setInitialStockPackLabel(e.target.value)}
+                                placeholder="Ex.: Caixa, Fardo"
+                                className="mgw-input text-xs"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label
+                                htmlFor="adega-init-pack-factor"
+                                className="block text-[11px] font-semibold text-[#172033]"
+                              >
+                                Qtd por caixa
+                              </label>
+                              <input
+                                id="adega-init-pack-factor"
+                                type="text"
+                                inputMode="decimal"
+                                value={initialStockPackFactor}
+                                onChange={(e) => setInitialStockPackFactor(e.target.value)}
+                                className="mgw-input font-mono tabular-nums text-xs"
+                              />
+                            </div>
                           </div>
                         </div>
                       )}
 
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#778094]">
                         <span className="inline-flex items-center gap-1">
-                          <Info className="w-3.5 h-3.5 text-[#3478E5]" aria-hidden="true" />
-                          Lança apenas saldo inicial no estoque (não cria despesa).
+                          <Info className="w-3.5 h-3.5 text-[#3478E5] shrink-0" aria-hidden="true" />
+                          Lança apenas saldo inicial (não cria despesa).
                         </span>
                         {effectiveInitialBaseQty > 0 && (
                           <span className="font-mono font-bold text-[#172033] tabular-nums">
@@ -1241,102 +1638,29 @@ export function AdegaIntegratedProductModal({
                 />
               </label>
 
-              {/* Embalagem rapida / Custo / Codigo de barras no modo criacao */}
+              {/* Mais detalhes no modo criacao */}
               {!isEditMode && (
                 <div className="rounded-xl border border-[#E8EAF0] overflow-hidden">
                   <button
                     type="button"
+                    aria-expanded={showAdvancedInCreate}
                     onClick={() => setShowAdvancedInCreate((v) => !v)}
                     className="w-full px-4 py-3 bg-[#F7F8FC] hover:bg-[#EFF1F7] flex items-center justify-between text-xs font-bold text-[#172033] cursor-pointer transition-colors"
                   >
-                    <span className="inline-flex items-center gap-2">
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#778094]" aria-hidden="true" />
-                      Configurações avançadas (custo, código de barras, marca, embalagem, validade)
+                    <span className="inline-flex items-center gap-2 text-left">
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[#778094] shrink-0" aria-hidden="true" />
+                      Mais detalhes (código de barras, validade, alerta mínimo)
                     </span>
                     {showAdvancedInCreate ? (
-                      <ChevronUp className="w-4 h-4 text-[#778094]" aria-hidden="true" />
+                      <ChevronUp className="w-4 h-4 text-[#778094] shrink-0" aria-hidden="true" />
                     ) : (
-                      <ChevronDown className="w-4 h-4 text-[#778094]" aria-hidden="true" />
+                      <ChevronDown className="w-4 h-4 text-[#778094] shrink-0" aria-hidden="true" />
                     )}
                   </button>
 
                   {showAdvancedInCreate && (
                     <div className="p-4 space-y-4 bg-white border-t border-[#E8EAF0]">
                       {renderAdvancedFields()}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Campos complementares na Aba Info no modo Edicao */}
-              {isEditMode && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="adega-edit-cost"
-                      className="block text-xs font-semibold text-[#172033]"
-                    >
-                      Custo unitário (R$)
-                    </label>
-                    <input
-                      id="adega-edit-cost"
-                      type="text"
-                      inputMode="decimal"
-                      value={costPrice}
-                      onChange={(e) => setCostPrice(e.target.value)}
-                      placeholder="Ex.: 28,00"
-                      className="mgw-input font-mono tabular-nums"
-                    />
-                  </div>
-                  <label className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-[#F0D98A] bg-[#FFF9E8] p-3 text-xs text-[#72510A] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={revalueExistingStock}
-                      onChange={(e) => setRevalueExistingStock(e.target.checked)}
-                      className="mt-0.5"
-                    />
-                    <span>
-                      <strong className="block">Reavaliar o estoque atual pelo novo custo</strong>
-                      Atualiza o custo médio de todo o saldo disponível. Use somente quando quiser corrigir/reavaliar o valor do estoque existente; a quantidade e o histórico de entradas e saídas não serão alterados.
-                    </span>
-                  </label>
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="adega-edit-brand"
-                      className="block text-xs font-semibold text-[#172033]"
-                    >
-                      Marca
-                    </label>
-                    <input
-                      id="adega-edit-brand"
-                      type="text"
-                      list="adega-brand-datalist"
-                      maxLength={80}
-                      value={brand}
-                      onChange={(e) => setBrand(e.target.value)}
-                      placeholder="Ex.: Heineken, Rocks, Red Bull..."
-                      className="mgw-input"
-                    />
-                  </div>
-                  {financialsPreview.hasValidCost && (
-                    <div className="sm:col-span-2 rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
-                      <span className="text-[#778094]">
-                        Lucro unitário estimado:{' '}
-                        <strong
-                          className={
-                            (financialsPreview.grossProfitPerUnit ?? 0) >= 0
-                              ? 'text-[#16A36A]'
-                              : 'text-[#E35D62]'
-                          }
-                        >
-                          {formatCurrencyBRL(financialsPreview.grossProfitPerUnit ?? 0)}
-                        </strong>
-                      </span>
-                      {financialsPreview.marginPercent !== null && (
-                        <span className="text-[#172033] font-bold">
-                          Margem: {financialsPreview.marginPercent.toFixed(1)}%
-                        </span>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1531,46 +1855,50 @@ export function AdegaIntegratedProductModal({
         </form>
 
         {/* Footer */}
-        <footer className="px-5 py-3.5 border-t border-[#E8EAF0] bg-[#F7F8FC] flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+        <footer className="px-4 sm:px-5 py-3 border-t border-[#E8EAF0] bg-[#F7F8FC] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between shrink-0">
           <button
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-            className="mgw-btn-secondary min-h-[44px] px-4 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            type="submit"
+            form="adega-integrated-product-form"
+            disabled={saving || uploadingImage}
+            className="mgw-btn-primary min-h-[44px] w-full sm:w-auto sm:order-3 px-5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
-            Cancelar
+            {saving && (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+            )}
+            <span>
+              {isEditMode ? 'Salvar alterações' : 'Salvar produto'}
+            </span>
           </button>
 
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+          <div
+            className={`grid gap-2 w-full sm:w-auto sm:contents ${
+              !isEditMode ? 'grid-cols-2' : 'grid-cols-1'
+            }`}
+          >
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="mgw-btn-secondary min-h-[40px] sm:min-h-[44px] sm:order-1 px-4 text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+
             {!isEditMode && (
               <button
                 type="button"
                 disabled={saving || uploadingImage}
                 onClick={() => void handleSubmitAction('add_another')}
-                className="min-h-[44px] px-4 rounded-xl border border-[#F5B900] bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#172033] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                className="mgw-btn-secondary min-h-[40px] sm:min-h-[44px] sm:order-2 sm:ml-auto px-3.5 border-[#F5B900]/70 bg-[#FFFBEB] hover:bg-[#FEF3C7] text-[#172033] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50 whitespace-nowrap"
               >
                 {saving ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 ) : (
-                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 )}
-                <span>SALVAR E ADICIONAR OUTRO PRODUTO</span>
+                <span>Salvar e criar outro</span>
               </button>
             )}
-
-            <button
-              type="submit"
-              form="adega-integrated-product-form"
-              disabled={saving || uploadingImage}
-              className="mgw-btn-primary min-h-[44px] px-5 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              {saving && (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-              )}
-              <span>
-                {isEditMode ? 'Salvar alterações' : 'SALVAR E FINALIZAR'}
-              </span>
-            </button>
           </div>
         </footer>
       </div>
@@ -1581,77 +1909,14 @@ export function AdegaIntegratedProductModal({
   function renderAdvancedFields() {
     return (
       <>
-        {!isEditMode && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label
-                htmlFor="adega-adv-cost"
-                className="block text-xs font-semibold text-[#172033]"
-              >
-                Custo unitário (R$)
-              </label>
-              <input
-                id="adega-adv-cost"
-                type="text"
-                inputMode="decimal"
-                value={costPrice}
-                onChange={(e) => setCostPrice(e.target.value)}
-                placeholder="Ex.: 28,00"
-                className="mgw-input font-mono tabular-nums"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label
-                htmlFor="adega-adv-brand"
-                className="block text-xs font-semibold text-[#172033]"
-              >
-                Marca
-              </label>
-              <input
-                id="adega-adv-brand"
-                type="text"
-                list="adega-brand-datalist"
-                maxLength={80}
-                value={brand}
-                onChange={(e) => setBrand(e.target.value)}
-                placeholder="Ex.: Heineken, Rocks..."
-                className="mgw-input"
-              />
-            </div>
-
-            {financialsPreview.hasValidCost && (
-              <div className="sm:col-span-2 rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
-                <span className="text-[#778094]">
-                  Lucro unitário:{' '}
-                  <strong
-                    className={
-                      (financialsPreview.grossProfitPerUnit ?? 0) >= 0
-                        ? 'text-[#16A36A]'
-                        : 'text-[#E35D62]'
-                    }
-                  >
-                    {formatCurrencyBRL(financialsPreview.grossProfitPerUnit ?? 0)}
-                  </strong>
-                </span>
-                {financialsPreview.marginPercent !== null && (
-                  <span className="font-bold text-[#172033]">
-                    Margem: {financialsPreview.marginPercent.toFixed(1)}%
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label
-              htmlFor="adega-adv-barcode"
-              className="block text-xs font-semibold text-[#172033]"
-            >
-              Código de barras (EAN)
-            </label>
+        <div className="space-y-1.5">
+          <label
+            htmlFor="adega-adv-barcode"
+            className="block text-xs font-semibold text-[#172033]"
+          >
+            Código de barras (EAN)
+          </label>
+          <div className="flex items-center gap-2">
             <input
               id="adega-adv-barcode"
               type="text"
@@ -1660,42 +1925,37 @@ export function AdegaIntegratedProductModal({
               value={barcode}
               onChange={(e) => setBarcode(e.target.value)}
               placeholder="8 a 14 dígitos"
-              className="mgw-input font-mono"
+              className="mgw-input font-mono flex-1"
             />
-            {hasInvalidBarcodePreview && (
-              <p className="text-[11px] text-[#E35D62] flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3 shrink-0" />
-                Use de 8 a 14 dígitos numéricos.
-              </p>
-            )}
-            {duplicateBarcodeProd && (
-              <p className="text-[11px] text-[#E35D62] flex items-center gap-1">
-                <AlertTriangle className="w-3 h-3 shrink-0" />
-                Já cadastrado em "{duplicateBarcodeProd.name}".
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="adega-adv-sku"
-              className="block text-xs font-semibold text-[#172033]"
+            <button
+              type="button"
+              onClick={() => void handleBarcodeFocusHint()}
+              aria-label="Usar leitor de código de barras"
+              title="Usar leitor de código de barras"
+              className="mgw-btn-secondary min-h-[42px] px-3 text-xs shrink-0"
             >
-              Código interno / SKU
-            </label>
-            <input
-              id="adega-adv-sku"
-              type="text"
-              maxLength={40}
-              value={internalCode}
-              onChange={(e) => setInternalCode(e.target.value)}
-              placeholder="Ex.: GIN-001"
-              className="mgw-input font-mono"
-            />
+              <ScanBarcode className="w-4 h-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Leitor</span>
+            </button>
           </div>
+          {barcodeScanHint && (
+            <p className="text-[11px] text-[#778094]">{barcodeScanHint}</p>
+          )}
+          {hasInvalidBarcodePreview && (
+            <p className="text-[11px] text-[#E35D62] flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              Use de 8 a 14 dígitos numéricos.
+            </p>
+          )}
+          {duplicateBarcodeProd && (
+            <p className="text-[11px] text-[#E35D62] flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              Já cadastrado em "{duplicateBarcodeProd.name}".
+            </p>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1">
             <label
               htmlFor="adega-adv-vol-val"
@@ -1727,7 +1987,7 @@ export function AdegaIntegratedProductModal({
               onChange={(e) => setVolumeUnit(e.target.value)}
               className="mgw-input"
             >
-              <option value="">Sem volume específico</option>
+              <option value="">Sem volume</option>
               {PRODUCT_VOLUME_UNITS.map((vu) => (
                 <option key={vu} value={vu}>
                   {PRODUCT_VOLUME_UNIT_LABELS[vu]}
@@ -1738,13 +1998,13 @@ export function AdegaIntegratedProductModal({
         </div>
 
         {!isEditMode && trackStock && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <label
                 htmlFor="adega-adv-min-stock"
                 className="block text-xs font-semibold text-[#172033]"
               >
-                Estoque mínimo de alerta
+                Estoque mínimo
               </label>
               <input
                 id="adega-adv-min-stock"
@@ -1762,7 +2022,7 @@ export function AdegaIntegratedProductModal({
                 htmlFor="adega-adv-expiry"
                 className="block text-xs font-semibold text-[#172033]"
               >
-                Data de validade (opcional)
+                Data de validade
               </label>
               <input
                 id="adega-adv-expiry"
@@ -1772,134 +2032,6 @@ export function AdegaIntegratedProductModal({
                 className="mgw-input"
               />
             </div>
-          </div>
-        )}
-
-        {/* Embalagem / Fator de conversao */}
-        {!showCigaretteDualHelper && (
-          <div className="rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] p-3.5 space-y-2.5">
-            <p className="text-xs font-bold text-[#172033]">
-              Embalagem / Fator de conversão opcional (Ex.: Caixa c/ 12, Fardo c/ 6)
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <input
-                type="text"
-                maxLength={60}
-                value={packagingLabel}
-                onChange={(e) => setPackagingLabel(e.target.value)}
-                placeholder="Rótulo (ex.: Caixa c/ 12)"
-                aria-label="Rótulo da embalagem"
-                className="mgw-input text-xs"
-              />
-              <select
-                value={packagingType}
-                onChange={(e) => setPackagingType(e.target.value)}
-                aria-label="Tipo da embalagem"
-                className="mgw-input text-xs"
-              >
-                <option value="pacote">Pacote</option>
-                <option value="caixa">Caixa</option>
-                <option value="fardo">Fardo</option>
-                <option value="carteira">Carteira</option>
-                <option value="maco">Maço</option>
-              </select>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={packagingFactor}
-                onChange={(e) => setPackagingFactor(e.target.value)}
-                placeholder={`Unidades dentro (ex.: 12)`}
-                aria-label="Fator de conversão da embalagem"
-                className="mgw-input font-mono tabular-nums text-xs"
-              />
-              <input
-                type="text"
-                inputMode="decimal"
-                value={packagingSalePrice}
-                onChange={(e) => setPackagingSalePrice(e.target.value)}
-                placeholder="Preço de venda da embalagem (opcional)"
-                aria-label="Preço de venda da embalagem"
-                className="mgw-input font-mono tabular-nums text-xs"
-              />
-            </div>
-            <label className="inline-flex items-center gap-2 text-[11px] text-[#4B5563] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={packagingIsDefaultPurchase}
-                onChange={(e) => setPackagingIsDefaultPurchase(e.target.checked)}
-                className="accent-[#F5B900]"
-              />
-              <span>Sugerir como embalagem padrão ao lançar compras</span>
-            </label>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label
-              htmlFor="adega-adv-pkg-type"
-              className="block text-xs font-semibold text-[#172033]"
-            >
-              Apresentação padrão no catálogo
-            </label>
-            <select
-              id="adega-adv-pkg-type"
-              value={packageType}
-              onChange={(e) =>
-                setPackageType(normalizePackageType(e.target.value))
-              }
-              className="mgw-input text-xs"
-            >
-              {PRODUCT_PACKAGE_TYPES.map((pt) => (
-                <option key={pt} value={pt}>
-                  {PRODUCT_PACKAGE_TYPE_LABELS[pt]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="adega-adv-units-pkg"
-              className="block text-xs font-semibold text-[#172033]"
-            >
-              Unidades por apresentação
-            </label>
-            <input
-              id="adega-adv-units-pkg"
-              type="number"
-              min={1}
-              max={1000}
-              value={unitsPerPackage}
-              onChange={(e) => setUnitsPerPackage(e.target.value)}
-              className="mgw-input font-mono tabular-nums text-xs"
-            />
-          </div>
-        </div>
-
-        {suppliers.length > 0 && (
-          <div className="space-y-1">
-            <label
-              htmlFor="adega-adv-supplier"
-              className="block text-xs font-semibold text-[#172033]"
-            >
-              Fornecedor preferencial (opcional)
-            </label>
-            <select
-              id="adega-adv-supplier"
-              value={supplierId}
-              onChange={(e) => setSupplierId(e.target.value)}
-              className="mgw-input text-xs"
-            >
-              <option value="">Nenhum fornecedor vinculado</option>
-              {suppliers
-                .filter((s) => s.active)
-                .map((sup) => (
-                  <option key={sup.id} value={sup.id}>
-                    {sup.name}
-                  </option>
-                ))}
-            </select>
           </div>
         )}
 
@@ -1921,35 +2053,202 @@ export function AdegaIntegratedProductModal({
           />
         </div>
 
-        <div className="space-y-1">
-          <label
-            htmlFor="adega-adv-notes"
-            className="block text-xs font-semibold text-[#172033]"
+        <div className="border-t border-[#E8EAF0] pt-3">
+          <button
+            type="button"
+            aria-expanded={showExtraAdvancedDetails}
+            onClick={() => setShowExtraAdvancedDetails((v) => !v)}
+            className="w-full flex items-center justify-between text-xs font-semibold text-[#778094] hover:text-[#172033] cursor-pointer py-1"
           >
-            Observações internas (opcional)
-          </label>
-          <input
-            id="adega-adv-notes"
-            type="text"
-            maxLength={400}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Anotação visível somente para a equipe"
-            className="mgw-input text-xs"
-          />
-        </div>
+            <span>Opções extras (SKU, fornecedor, apresentação, saldo negativo)</span>
+            {showExtraAdvancedDetails ? (
+              <ChevronUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" aria-hidden="true" />
+            )}
+          </button>
 
-        {!isEditMode && trackStock && (
-          <label className="flex items-center gap-2 text-xs text-[#172033] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={allowNegativeStock}
-              onChange={(e) => setAllowNegativeStock(e.target.checked)}
-              className="accent-[#F5B900]"
-            />
-            <span>Permitir saldo negativo em vendas de exceção</span>
-          </label>
-        )}
+          {showExtraAdvancedDetails && (
+            <div className="space-y-3.5 pt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="adega-adv-sku"
+                    className="block text-xs font-semibold text-[#172033]"
+                  >
+                    Código interno / SKU
+                  </label>
+                  <input
+                    id="adega-adv-sku"
+                    type="text"
+                    maxLength={40}
+                    value={internalCode}
+                    onChange={(e) => setInternalCode(e.target.value)}
+                    placeholder="Ex.: GIN-001"
+                    className="mgw-input font-mono"
+                  />
+                </div>
+
+                {suppliers.length > 0 && (
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="adega-adv-supplier"
+                      className="block text-xs font-semibold text-[#172033]"
+                    >
+                      Fornecedor preferencial
+                    </label>
+                    <select
+                      id="adega-adv-supplier"
+                      value={supplierId}
+                      onChange={(e) => setSupplierId(e.target.value)}
+                      className="mgw-input text-xs"
+                    >
+                      <option value="">Nenhum vinculado</option>
+                      {suppliers
+                        .filter((s) => s.active)
+                        .map((sup) => (
+                          <option key={sup.id} value={sup.id}>
+                            {sup.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label
+                    htmlFor="adega-adv-pkg-type"
+                    className="block text-xs font-semibold text-[#172033]"
+                  >
+                    Apresentação no catálogo
+                  </label>
+                  <select
+                    id="adega-adv-pkg-type"
+                    value={packageType}
+                    onChange={(e) =>
+                      setPackageType(normalizePackageType(e.target.value))
+                    }
+                    className="mgw-input text-xs"
+                  >
+                    {PRODUCT_PACKAGE_TYPES.map((pt) => (
+                      <option key={pt} value={pt}>
+                        {PRODUCT_PACKAGE_TYPE_LABELS[pt]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label
+                    htmlFor="adega-adv-units-pkg"
+                    className="block text-xs font-semibold text-[#172033]"
+                  >
+                    Unidades / apresentação
+                  </label>
+                  <input
+                    id="adega-adv-units-pkg"
+                    type="number"
+                    min={1}
+                    max={1000}
+                    value={unitsPerPackage}
+                    onChange={(e) => setUnitsPerPackage(e.target.value)}
+                    className="mgw-input font-mono tabular-nums text-xs"
+                  />
+                </div>
+              </div>
+
+              {!showCigaretteDualHelper && !showBeveragePackHelper && (
+                <div className="rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] p-3.5 space-y-2.5">
+                  <p className="text-xs font-bold text-[#172033]">
+                    Embalagem / Fator de conversão opcional
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={packagingLabel}
+                      onChange={(e) => setPackagingLabel(e.target.value)}
+                      placeholder="Rótulo (ex.: Caixa c/ 12)"
+                      aria-label="Rótulo da embalagem"
+                      className="mgw-input text-xs"
+                    />
+                    <select
+                      value={packagingType}
+                      onChange={(e) => setPackagingType(e.target.value)}
+                      aria-label="Tipo da embalagem"
+                      className="mgw-input text-xs"
+                    >
+                      <option value="pacote">Pacote</option>
+                      <option value="caixa">Caixa</option>
+                      <option value="fardo">Fardo</option>
+                      <option value="carteira">Carteira</option>
+                      <option value="maco">Maço</option>
+                    </select>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={packagingFactor}
+                      onChange={(e) => setPackagingFactor(e.target.value)}
+                      placeholder="Unidades dentro (ex.: 12)"
+                      aria-label="Fator de conversão da embalagem"
+                      className="mgw-input font-mono tabular-nums text-xs"
+                    />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={packagingSalePrice}
+                      onChange={(e) => setPackagingSalePrice(e.target.value)}
+                      placeholder="Preço da embalagem (opcional)"
+                      aria-label="Preço de venda da embalagem"
+                      className="mgw-input font-mono tabular-nums text-xs"
+                    />
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-[11px] text-[#4B5563] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={packagingIsDefaultPurchase}
+                      onChange={(e) => setPackagingIsDefaultPurchase(e.target.checked)}
+                      className="accent-[#F5B900]"
+                    />
+                    <span>Sugerir como embalagem padrão ao lançar compras</span>
+                  </label>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="adega-adv-notes"
+                  className="block text-xs font-semibold text-[#172033]"
+                >
+                  Observações internas (opcional)
+                </label>
+                <input
+                  id="adega-adv-notes"
+                  type="text"
+                  maxLength={400}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Anotação visível somente para a equipe"
+                  className="mgw-input text-xs"
+                />
+              </div>
+
+              {!isEditMode && trackStock && (
+                <label className="flex items-center gap-2 text-xs text-[#172033] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowNegativeStock}
+                    onChange={(e) => setAllowNegativeStock(e.target.checked)}
+                    className="accent-[#F5B900]"
+                  />
+                  <span>Permitir saldo negativo em vendas de exceção</span>
+                </label>
+              )}
+            </div>
+          )}
+        </div>
       </>
     );
   }

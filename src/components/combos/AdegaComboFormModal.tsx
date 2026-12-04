@@ -3,8 +3,12 @@ import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Loader2,
+  Minus,
   Package,
   Plus,
   Search,
@@ -37,6 +41,12 @@ import {
   formatProductVolumeLabel,
   parseLocaleDecimalInput,
 } from '../../utils/universalProducts';
+import {
+  ADEGA_COMBO_DISCOUNT_PRESETS,
+  calculateQuickComboDiscountPrice,
+  filterComboSelectorProducts,
+  stepComboComponentQuantity,
+} from '../../utils/adegaFormHelpers';
 import { ImageUploadField } from '../ImageUploadField';
 
 interface AdegaComboFormModalProps {
@@ -76,10 +86,8 @@ export function AdegaComboFormModal({
 
   const [components, setComponents] = useState<ComboComponentInput[]>([]);
   const [productSearch, setProductSearch] = useState('');
-  const [selectedProductId, setSelectedProductId] = useState('');
-  const [selectedConversionOptionId, setSelectedConversionOptionId] =
-    useState('');
-  const [addQtyRaw, setAddQtyRaw] = useState('1');
+  const [showInactiveProducts, setShowInactiveProducts] = useState(false);
+  const [showInternalNotes, setShowInternalNotes] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -91,6 +99,7 @@ export function AdegaComboFormModal({
       setCategory(editingCombo.category || '');
       setDescription(editingCombo.description || '');
       setNotes(editingCombo.notes || '');
+      setShowInternalNotes(Boolean(editingCombo.notes?.trim()));
       setSalePriceRaw(
         editingCombo.salePrice > 0 ? String(editingCombo.salePrice) : '',
       );
@@ -105,6 +114,7 @@ export function AdegaComboFormModal({
       setCategory('');
       setDescription('');
       setNotes('');
+      setShowInternalNotes(false);
       setSalePriceRaw('');
       setActive(true);
       setImageUrl('');
@@ -112,12 +122,7 @@ export function AdegaComboFormModal({
       setComponents([]);
     }
     setProductSearch('');
-    const firstActive = products.find((p) => p.active) || products[0];
-    setSelectedProductId(firstActive?.id || '');
-    setSelectedConversionOptionId(
-      firstActive ? `base_${firstActive.id}` : '',
-    );
-    setAddQtyRaw('1');
+    setShowInactiveProducts(false);
     setErrorMessage(null);
   }, [open, editingCombo, products]);
 
@@ -143,45 +148,20 @@ export function AdegaComboFormModal({
     [components],
   );
 
-  const filteredSelectorProducts = useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
-    return products.filter((p) => {
-      if (!q) return true;
-      const hay = `${p.name} ${p.category} ${p.brand || ''} ${p.barcode || ''} ${p.internalCode || ''}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [products, productSearch]);
-
-  const selectedProduct = selectedProductId
-    ? productMap.get(selectedProductId)
-    : undefined;
-
-  const selectedProductConversionOptions = useMemo(
+  const filteredSelectorProducts = useMemo(
     () =>
-      selectedProduct
-        ? buildProductConversionOptions(selectedProduct, packagingConversions)
-        : [],
-    [selectedProduct, packagingConversions],
+      filterComboSelectorProducts(
+        products,
+        productSearch,
+        showInactiveProducts,
+      ),
+    [products, productSearch, showInactiveProducts],
   );
 
-  useEffect(() => {
-    if (!selectedProduct) {
-      setSelectedConversionOptionId('');
-      return;
-    }
-    const stillValid = selectedProductConversionOptions.some(
-      (opt) => opt.id === selectedConversionOptionId,
-    );
-    if (!stillValid) {
-      setSelectedConversionOptionId(
-        selectedProductConversionOptions[0]?.id || `base_${selectedProduct.id}`,
-      );
-    }
-  }, [
-    selectedProduct,
-    selectedProductConversionOptions,
-    selectedConversionOptionId,
-  ]);
+  const inactiveProductsCount = useMemo(
+    () => products.filter((p) => !p.active).length,
+    [products],
+  );
 
   const parsedSalePrice = useMemo(() => {
     const num = parseLocaleDecimalInput(salePriceRaw);
@@ -241,40 +221,42 @@ export function AdegaComboFormModal({
 
   if (!open || typeof document === 'undefined') return null;
 
-  function handleAddComponent() {
+  function handleQuickAddOrIncrement(prod: ProductRecord) {
     setErrorMessage(null);
-    if (!selectedProduct) {
-      setErrorMessage('Selecione um produto individual para adicionar.');
-      return;
-    }
-    if (usedProductIds.has(selectedProduct.id)) {
-      setErrorMessage(
-        `"${selectedProduct.name}" já faz parte da composição. Ajuste a quantidade diretamente na lista abaixo.`,
+    if (usedProductIds.has(prod.id)) {
+      setComponents((prev) =>
+        prev.map((c) =>
+          c.productId === prod.id
+            ? { ...c, quantity: stepComboComponentQuantity(c.quantity, 1) }
+            : c,
+        ),
       );
       return;
     }
-    const qtyNum = parseLocaleDecimalInput(addQtyRaw);
-    if (!Number.isFinite(qtyNum) || qtyNum <= 0 || qtyNum > 10000) {
-      setErrorMessage('Informe uma quantidade válida maior que zero.');
-      return;
-    }
 
-    const opt =
-      selectedProductConversionOptions.find(
-        (o) => o.id === selectedConversionOptionId,
-      ) || selectedProductConversionOptions[0];
+    const options = buildProductConversionOptions(prod, packagingConversions);
+    const baseOpt = options[0];
 
     setComponents((prev) => [
       ...prev,
       {
-        productId: selectedProduct.id,
-        quantity: roundQty(qtyNum),
-        unitLabel: opt?.unitLabel || selectedProduct.saleUnit || 'unidade',
-        conversionFactor: opt?.factorToBase ?? 1,
-        packagingConversionId: opt?.packagingConversionId ?? null,
+        productId: prod.id,
+        quantity: 1,
+        unitLabel: baseOpt?.unitLabel || prod.saleUnit || 'unidade',
+        conversionFactor: baseOpt?.factorToBase ?? 1,
+        packagingConversionId: baseOpt?.packagingConversionId ?? null,
       },
     ]);
-    setAddQtyRaw('1');
+  }
+
+  function handleStepComponentQuantity(productId: string, delta: number) {
+    setComponents((prev) =>
+      prev.map((c) =>
+        c.productId === productId
+          ? { ...c, quantity: stepComboComponentQuantity(c.quantity, delta) }
+          : c,
+      ),
+    );
   }
 
   function handleUpdateComponentQuantity(productId: string, nextRaw: string) {
@@ -369,9 +351,9 @@ export function AdegaComboFormModal({
     >
       <form
         onSubmit={(e) => void handleSubmit(e)}
-        className="w-full sm:max-w-3xl max-h-[94vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden"
+        className="mgw-app-theme w-full sm:max-w-3xl max-h-[94vh] border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden"
       >
-        <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-center justify-between gap-3 shrink-0">
+        <header className="px-5 py-4 border-b border-[#E8EAF0] bg-white flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3
               id="adega-combo-modal-title"
@@ -382,7 +364,7 @@ export function AdegaComboFormModal({
                 : 'Novo Combo — Composição Adega'}
             </h3>
             <p className="text-xs text-[#778094] mt-0.5">
-              Monte o kit com produtos reais do estoque e acompanhe custo, margem e capacidade máxima.
+              Monte o kit com produtos do estoque e acompanhe custo, margem e disponibilidade.
             </p>
           </div>
           <button
@@ -390,13 +372,13 @@ export function AdegaComboFormModal({
             disabled={saving}
             onClick={onClose}
             aria-label="Fechar formulário de combo"
-            className="w-9 h-9 rounded-xl border border-[#E8EAF0] hover:border-[#D5D9E4] flex items-center justify-center text-[#778094] hover:text-[#172033] cursor-pointer shrink-0 disabled:opacity-50"
+            className="w-9 h-9 rounded-xl border border-[#E8EAF0] hover:border-[#D5D9E4] bg-white flex items-center justify-center text-[#778094] hover:text-[#172033] cursor-pointer shrink-0 disabled:opacity-50"
           >
             <X className="w-4 h-4" />
           </button>
         </header>
 
-        <div className="p-5 overflow-y-auto space-y-4 bg-[#F7F8FC]/40">
+        <div className="p-5 overflow-y-auto space-y-4 bg-[#F7F8FC]">
           {errorMessage && (
             <div
               role="alert"
@@ -409,18 +391,13 @@ export function AdegaComboFormModal({
 
           {/* 1. Identificação */}
           <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h4 className="text-xs font-bold text-[#172033]">
-                  1. Identificação do combo
-                </h4>
-                <p className="text-[11px] text-[#778094]">
-                  Nome comercial, categoria do kit, descrição pública e observações internas.
-                </p>
-              </div>
-              <span className="px-2.5 py-1 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-[11px] font-semibold text-[#92400E]">
-                Segmento: Adega
-              </span>
+            <div>
+              <h4 className="text-xs font-bold text-[#172033]">
+                1. Identificação do combo
+              </h4>
+              <p className="text-[11px] text-[#778094]">
+                Nome comercial, categoria e apresentação no cardápio.
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -429,17 +406,17 @@ export function AdegaComboFormModal({
                   htmlFor="adega-combo-name"
                   className="block text-xs font-semibold text-[#172033] mb-1.5"
                 >
-                  Nome do combo
+                  Nome do combo *
                 </label>
                 <input
                   id="adega-combo-name"
                   type="text"
                   maxLength={80}
                   required
-                  placeholder="Ex: Combo Gin Tanqueray + 4 Red Bull + Gelo Coco"
+                  placeholder="Ex: Combo Gin + 4 Red Bull"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
+                  className="mgw-input"
                 />
               </div>
 
@@ -458,7 +435,7 @@ export function AdegaComboFormModal({
                   placeholder="Ex: Combos de Gin"
                   value={category}
                   onChange={(e) => setCategory(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
+                  className="mgw-input"
                 />
                 <datalist id="adega-combo-category-options">
                   {ADEGA_COMBO_CATEGORIES.map((cat) => (
@@ -468,51 +445,95 @@ export function AdegaComboFormModal({
               </div>
             </div>
 
+            {/* Atalhos rapidos de categoria */}
+            <div
+              role="group"
+              aria-label="Atalhos de categoria de combo"
+              className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+            >
+              {ADEGA_COMBO_CATEGORIES.map((cat) => {
+                const isSelected =
+                  cat.toLowerCase() === category.trim().toLowerCase();
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategory(isSelected ? '' : cat)}
+                    className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      isSelected
+                        ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                        : 'bg-[#F7F8FC] border-[#E8EAF0] text-[#4B5563] hover:border-[#D5D9E4] hover:text-[#172033]'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
             <div>
               <label
                 htmlFor="adega-combo-description"
                 className="block text-xs font-semibold text-[#172033] mb-1.5"
               >
-                Descrição no cardápio (se vazio, preenche automaticamente com os itens)
+                Descrição no cardápio (opcional)
               </label>
-              <input
+              <textarea
                 id="adega-combo-description"
-                type="text"
+                rows={2}
                 maxLength={240}
-                placeholder="Ex: 1 Gin Tanqueray 750ml + 4 Energéticos + 2 Gelos Saborizados"
+                placeholder="Se vazio, preenche automaticamente com os itens do kit."
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
+                className="mgw-input text-xs resize-none min-h-[64px]"
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="adega-combo-notes"
-                className="block text-xs font-semibold text-[#172033] mb-1.5"
-              >
-                Observações internas da equipe (opcional)
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+              <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={active}
+                  onChange={(e) => setActive(e.target.checked)}
+                  className="w-4 h-4 accent-[#F5B900] rounded"
+                />
+                <span>Combo ativo e visível para vendas</span>
               </label>
-              <input
-                id="adega-combo-notes"
-                type="text"
-                maxLength={600}
-                placeholder="Ex: Entregar com saco térmico reforçado ou copos descartáveis"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-              />
+
+              <button
+                type="button"
+                aria-expanded={showInternalNotes}
+                onClick={() => setShowInternalNotes((v) => !v)}
+                className="text-xs font-semibold text-[#778094] hover:text-[#172033] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <span>Observação interna</span>
+                {showInternalNotes ? (
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+              </button>
             </div>
 
-            <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer pt-0.5">
-              <input
-                type="checkbox"
-                checked={active}
-                onChange={(e) => setActive(e.target.checked)}
-                className="w-4 h-4 accent-[#F5B900] rounded"
-              />
-              <span>Combo ativo e visível para vendas e cardápio digital</span>
-            </label>
+            {showInternalNotes && (
+              <div>
+                <label
+                  htmlFor="adega-combo-notes"
+                  className="block text-xs font-semibold text-[#172033] mb-1.5"
+                >
+                  Observações internas da equipe (opcional)
+                </label>
+                <input
+                  id="adega-combo-notes"
+                  type="text"
+                  maxLength={600}
+                  placeholder="Ex: Entregar com saco térmico ou copos"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  className="mgw-input"
+                />
+              </div>
+            )}
           </section>
 
           {/* 2. Composição com produtos individuais */}
@@ -520,94 +541,116 @@ export function AdegaComboFormModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 className="text-xs font-bold text-[#172033]">
-                  2. Composição do combo (produtos individuais + embalagem)
+                  2. Composição do combo
                 </h4>
                 <p className="text-[11px] text-[#778094]">
-                  Selecione apenas produtos individuais cadastrados. Cada componente será baixado do estoque proporcionalmente.
+                  Toque em incluir para montar o kit. Cada item baixa proporcionalmente do estoque.
                 </p>
               </div>
               <span className="text-[11px] font-mono tabular-nums text-[#778094]">
-                {components.length} {components.length === 1 ? 'componente' : 'componentes'}
+                {components.length} {components.length === 1 ? 'item' : 'itens'}
               </span>
             </div>
 
-            <div className="rounded-xl border border-[#E8EAF0] bg-[#F7F8FC]/60 p-3 space-y-2.5">
-              <div className="relative">
-                <Search
-                  className="w-3.5 h-3.5 text-[#778094] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  aria-label="Filtrar produto para adicionar ao combo"
-                  placeholder="Buscar produto por nome, código de barras ou marca..."
-                  value={productSearch}
-                  onChange={(e) => setProductSearch(e.target.value)}
-                  className="w-full min-h-[38px] pl-9 pr-3 rounded-lg bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs text-[#172033]"
-                />
+            {/* Busca + lista rapida de inclusao */}
+            <div className="rounded-xl border border-[#E8EAF0] bg-[#F7F8FC] p-3 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    className="w-3.5 h-3.5 text-[#778094] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="search"
+                    aria-label="Buscar produto para adicionar ao combo"
+                    placeholder="Buscar produto ou EAN..."
+                    value={productSearch}
+                    onChange={(e) => setProductSearch(e.target.value)}
+                    className="mgw-input !pl-9 !min-h-[40px] text-xs"
+                  />
+                </div>
+
+                {inactiveProductsCount > 0 && (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#4B5563] cursor-pointer shrink-0 px-1">
+                    <input
+                      type="checkbox"
+                      checked={showInactiveProducts}
+                      onChange={(e) => setShowInactiveProducts(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#F5B900]"
+                    />
+                    <span>Mostrar inativos ({inactiveProductsCount})</span>
+                  </label>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px_88px_auto] gap-2">
-                <select
-                  aria-label="Produto componente"
-                  value={selectedProductId}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
-                  className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs sm:text-sm text-[#172033]"
-                >
-                  {filteredSelectorProducts.length === 0 ? (
-                    <option value="">Nenhum produto encontrado</option>
-                  ) : (
-                    filteredSelectorProducts.map((p) => {
-                      const vol = formatProductVolumeLabel(p.volumeValue, p.volumeUnit);
-                      const alreadyAdded = usedProductIds.has(p.id);
-                      return (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                          {vol ? ` (${vol})` : ''}
-                          {!p.active ? ' · Inativo' : ''}
-                          {alreadyAdded ? ' · Já incluído' : ''}
-                        </option>
-                      );
-                    })
-                  )}
-                </select>
+              <div
+                aria-label="Produtos disponíveis para o combo"
+                className="max-h-[210px] overflow-y-auto divide-y divide-[#E8EAF0] rounded-xl border border-[#E8EAF0] bg-white"
+              >
+                {filteredSelectorProducts.length === 0 ? (
+                  <div className="px-3 py-5 text-center text-xs text-[#778094]">
+                    Nenhum produto encontrado para essa busca.
+                  </div>
+                ) : (
+                  filteredSelectorProducts.slice(0, 40).map((prod) => {
+                    const vol = formatProductVolumeLabel(
+                      prod.volumeValue,
+                      prod.volumeUnit,
+                    );
+                    const bal = balanceMap.get(prod.id);
+                    const availQty = roundQty(bal?.availableQty ?? 0);
+                    const alreadyIncluded = usedProductIds.has(prod.id);
+                    return (
+                      <div
+                        key={prod.id}
+                        className="px-3 py-2.5 flex items-center justify-between gap-2.5 hover:bg-[#F7F8FC]/70 transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#172033] truncate">
+                            {prod.name}
+                            {vol ? ` (${vol})` : ''}
+                          </p>
+                          <p className="text-[11px] text-[#778094] font-mono tabular-nums truncate">
+                            {prod.category}
+                            {' · '}
+                            {formatCurrencyBRL(prod.unitPrice)}
+                            {prod.trackStock !== false
+                              ? ` · Estoque: ${formatStockQty(availQty, prod.saleUnit || 'un')}`
+                              : ' · Sem controle'}
+                            {!prod.active ? ' · Inativo' : ''}
+                          </p>
+                        </div>
 
-                <select
-                  aria-label="Unidade ou embalagem do componente"
-                  value={selectedConversionOptionId}
-                  onChange={(e) => setSelectedConversionOptionId(e.target.value)}
-                  disabled={!selectedProduct}
-                  className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs text-[#172033] disabled:opacity-50"
-                >
-                  {selectedProductConversionOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <input
-                  type="number"
-                  min="0.001"
-                  max="10000"
-                  step="any"
-                  inputMode="decimal"
-                  aria-label="Quantidade do componente"
-                  value={addQtyRaw}
-                  onChange={(e) => setAddQtyRaw(e.target.value)}
-                  placeholder="Qtd"
-                  className="min-h-[40px] px-3 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs sm:text-sm font-mono tabular-nums text-[#172033]"
-                />
-
-                <button
-                  type="button"
-                  onClick={handleAddComponent}
-                  disabled={!selectedProduct}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] hover:bg-[#FFF2BE] text-[#8A6200] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors disabled:opacity-50"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Adicionar</span>
-                </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickAddOrIncrement(prod)}
+                          aria-label={
+                            alreadyIncluded
+                              ? `Adicionar mais 1 ${prod.name}`
+                              : `Incluir ${prod.name} no combo`
+                          }
+                          className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer border transition-colors ${
+                            alreadyIncluded
+                              ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46] hover:bg-[#D1FAE5]'
+                              : 'bg-[#FFFBEB] border-[#FDE68A] text-[#8A6200] hover:bg-[#FFF2BE]'
+                          }`}
+                        >
+                          {alreadyIncluded ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>+1</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Incluir</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -618,7 +661,7 @@ export function AdegaComboFormModal({
                   Nenhum produto adicionado na composição ainda.
                 </p>
                 <p className="text-[11px] text-[#778094]">
-                  Adicione itens como Gin, Energético e Gelo saborizado acima.
+                  Toque em "Incluir" nos produtos acima para montar seu combo.
                 </p>
               </div>
             ) : (
@@ -694,7 +737,7 @@ export function AdegaComboFormModal({
                               e.target.value,
                             )
                           }
-                          className="min-h-[36px] px-2.5 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs text-[#172033] max-w-[180px]"
+                          className="min-h-[36px] px-2.5 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs text-[#172033] flex-1 min-w-[140px] sm:flex-initial sm:max-w-[190px]"
                         >
                           {convOptions.map((opt) => (
                             <option key={opt.id} value={opt.id}>
@@ -703,28 +746,50 @@ export function AdegaComboFormModal({
                           ))}
                         </select>
 
-                        <input
-                          type="number"
-                          min="0.001"
-                          max="10000"
-                          step="any"
-                          inputMode="decimal"
-                          aria-label={`Quantidade de ${prod.name}`}
-                          value={comp.quantity > 0 ? comp.quantity : ''}
-                          onChange={(e) =>
-                            handleUpdateComponentQuantity(
-                              comp.productId,
-                              e.target.value,
-                            )
-                          }
-                          className="w-20 min-h-[36px] px-2.5 rounded-lg bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-xs font-bold font-mono tabular-nums text-[#172033]"
-                        />
+                        <div className="inline-flex items-center rounded-lg border border-[#E8EAF0] bg-white overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleStepComponentQuantity(comp.productId, -1)
+                            }
+                            aria-label={`Diminuir quantidade de ${prod.name}`}
+                            className="w-9 h-9 flex items-center justify-center text-[#4B5563] hover:bg-[#F7F8FC] hover:text-[#172033] cursor-pointer transition-colors"
+                          >
+                            <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                          <input
+                            type="number"
+                            min="0.001"
+                            max="10000"
+                            step="any"
+                            inputMode="decimal"
+                            aria-label={`Quantidade de ${prod.name}`}
+                            value={comp.quantity > 0 ? comp.quantity : ''}
+                            onChange={(e) =>
+                              handleUpdateComponentQuantity(
+                                comp.productId,
+                                e.target.value,
+                              )
+                            }
+                            className="w-12 h-9 px-1 text-center bg-white border-x border-[#E8EAF0] focus:outline-none text-xs font-bold font-mono tabular-nums text-[#172033]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleStepComponentQuantity(comp.productId, 1)
+                            }
+                            aria-label={`Aumentar quantidade de ${prod.name}`}
+                            className="w-9 h-9 flex items-center justify-center text-[#4B5563] hover:bg-[#F7F8FC] hover:text-[#172033] cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
 
                         <button
                           type="button"
                           onClick={() => handleRemoveComponent(comp.productId)}
                           aria-label={`Remover ${prod.name} do combo`}
-                          className="w-8 h-9 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#FECACA] hover:bg-[#FEF2F2] text-[#778094] hover:text-[#E35D62] flex items-center justify-center cursor-pointer"
+                          className="w-9 h-9 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#FECACA] hover:bg-[#FEF2F2] text-[#778094] hover:text-[#E35D62] flex items-center justify-center cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -743,17 +808,17 @@ export function AdegaComboFormModal({
                 3. Preço comercial, margem e disponibilidade real
               </h4>
               <p className="text-[11px] text-[#778094]">
-                O custo real soma os componentes automaticamente. O preço de venda é sempre livre para você definir promoções.
+                O custo soma os componentes automaticamente. Escolha um atalho de desconto ou defina o preço livremente.
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+            <div className="space-y-2.5">
               <div>
                 <label
                   htmlFor="adega-combo-sale-price"
                   className="block text-xs font-semibold text-[#172033] mb-1.5"
                 >
-                  Preço de venda do combo (R$)
+                  Preço de venda do combo (R$) *
                 </label>
                 <input
                   id="adega-combo-sale-price"
@@ -766,20 +831,44 @@ export function AdegaComboFormModal({
                   placeholder="0,00"
                   value={salePriceRaw}
                   onChange={(e) => setSalePriceRaw(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm font-bold text-[#172033] font-mono tabular-nums"
+                  className="mgw-input text-base font-bold font-mono tabular-nums"
                 />
               </div>
 
               {metrics.standaloneTotalPrice > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSalePriceRaw(metrics.standaloneTotalPrice.toFixed(2))
-                  }
-                  className="min-h-[42px] px-3.5 rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] hover:border-[#F5B900] text-xs font-semibold text-[#172033] cursor-pointer transition-colors"
-                >
-                  Copiar soma avulsa ({formatCurrencyBRL(metrics.standaloneTotalPrice)})
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSalePriceRaw(metrics.standaloneTotalPrice.toFixed(2))
+                    }
+                    className="min-h-[34px] px-3 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0] hover:border-[#F5B900] text-xs font-semibold text-[#172033] cursor-pointer transition-colors"
+                  >
+                    Avulsos ({formatCurrencyBRL(metrics.standaloneTotalPrice)})
+                  </button>
+                  {ADEGA_COMBO_DISCOUNT_PRESETS.map((pct) => {
+                    const discounted = calculateQuickComboDiscountPrice(
+                      metrics.standaloneTotalPrice,
+                      pct,
+                    );
+                    const isMatch =
+                      Math.abs(parsedSalePrice - discounted) < 0.01;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => setSalePriceRaw(discounted.toFixed(2))}
+                        className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold font-mono tabular-nums border cursor-pointer transition-colors ${
+                          isMatch
+                            ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                            : 'bg-white border-[#E8EAF0] text-[#4B5563] hover:border-[#F5B900] hover:text-[#172033]'
+                        }`}
+                      >
+                        -{pct}%
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
@@ -887,33 +976,51 @@ export function AdegaComboFormModal({
           />
         </div>
 
-        <footer className="px-5 py-3.5 border-t border-[#E8EAF0] bg-white flex flex-wrap items-center justify-end gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-            className="mgw-btn-secondary"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={saving || uploadingImage}
-            className="mgw-btn-primary disabled:opacity-60"
-          >
-            {saving ? (
+        <footer className="px-5 py-3.5 border-t border-[#E8EAF0] bg-white flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-2.5 shrink-0">
+          <div className="hidden sm:flex items-center gap-2 text-xs text-[#778094] font-mono tabular-nums">
+            <span>
+              {components.length} {components.length === 1 ? 'item' : 'itens'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Custo {formatCurrencyBRL(metrics.realComponentCost)}</span>
+            {metrics.marginPercent !== null && (
               <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Salvando...</span>
+                <span aria-hidden="true">·</span>
+                <span className="font-bold text-[#172033]">
+                  Margem {metrics.marginPercent.toFixed(1)}%
+                </span>
               </>
-            ) : uploadingImage ? (
-              <span>Enviando foto...</span>
-            ) : editingCombo ? (
-              <span>Salvar Alterações</span>
-            ) : (
-              <span>Cadastrar Combo</span>
             )}
-          </button>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="mgw-btn-secondary min-h-[44px] flex-1 sm:flex-initial px-4 text-xs font-semibold"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={saving || uploadingImage}
+              className="mgw-btn-primary min-h-[44px] flex-1 sm:flex-initial px-5 text-xs font-extrabold disabled:opacity-60"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : uploadingImage ? (
+                <span>Enviando foto...</span>
+              ) : editingCombo ? (
+                <span>Salvar Alterações</span>
+              ) : (
+                <span>Cadastrar Combo</span>
+              )}
+            </button>
+          </div>
         </footer>
       </form>
     </div>,

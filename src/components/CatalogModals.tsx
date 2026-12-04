@@ -1,11 +1,14 @@
-import { useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
+  ChevronDown,
   Loader2,
   Minus,
   Plus,
+  Search,
   Trash2,
   X,
 } from 'lucide-react';
@@ -25,6 +28,16 @@ import type {
   CatalogCategoryRecord,
 } from '../utils/catalogSummary';
 import { formatCurrencyBRL } from '../utils/finance';
+import {
+  buildLanchoneteCategoryChips,
+  buildLanchoneteComboCategoryTabs,
+  calculateComboDiscountPrice,
+  calculateLanchoneteComboSummary,
+  filterAddonGroupsForProductModal,
+  filterLanchoneteComboProducts,
+  LANCHONETE_COMBO_DISCOUNT_PRESETS,
+  shouldHighlightXSaladaToggle,
+} from '../utils/lanchoneteFormHelpers';
 import {
   calculateProductFinancials,
   isValidBarcodeFormat,
@@ -77,8 +90,11 @@ interface ProductFormModalProps {
   onToggleAddonGroupId: (groupId: string, checked: boolean) => void;
   saving: boolean;
   errorMessage: string | null;
+  inlineNotice?: string | null;
   onClose: () => void;
   onSubmit: (e: React.FormEvent) => void;
+  onSaveAndAddAnother?: () => void;
+  onOpenCreateAddonGroup?: () => void;
   // Campos universais (renderizados no segmento Adega sem afetar Lanchonete)
   prodDescription?: string;
   onProdDescriptionChange?: (val: string) => void;
@@ -137,8 +153,11 @@ export function ProductFormModal({
   onToggleAddonGroupId,
   saving,
   errorMessage,
+  inlineNotice = null,
   onClose,
   onSubmit,
+  onSaveAndAddAnother,
+  onOpenCreateAddonGroup,
   prodDescription = '',
   onProdDescriptionChange,
   prodInternalCode = '',
@@ -168,22 +187,56 @@ export function ProductFormModal({
   cigaretteUnitsPerPackage = '20',
   onCigaretteUnitsPerPackageChange,
 }: ProductFormModalProps) {
+  const [creatingCategoryInline, setCreatingCategoryInline] = useState(false);
+  const [newCategoryDraft, setNewCategoryDraft] = useState('');
+  const [addonGroupSearch, setAddonGroupSearch] = useState('');
+  const [showIndicatorOptions, setShowIndicatorOptions] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setCreatingCategoryInline(false);
+      setNewCategoryDraft('');
+      setAddonGroupSearch('');
+      setShowIndicatorOptions(false);
+    }
+  }, [open, editingProduct?.id]);
+
   useEscapeClose(open, () => {
     if (!saving) onClose();
   });
 
-  if (!open || typeof document === 'undefined') return null;
-
   const isAdega = businessSegment === 'adega';
-  const isCigaretteCategory = isAdega && prodCategory.normalize('NFD').replace(/\p{Diacritic}/gu, '').trim().toLowerCase() === 'cigarros';
+  const isCigaretteCategory =
+    isAdega &&
+    prodCategory
+      .normalize('NFD')
+      .replace(/\p{Diacritic}/gu, '')
+      .trim()
+      .toLowerCase() === 'cigarros';
 
-  const categoryOptions = selectableCategories.some(
-    (c) => c.toLowerCase() === prodCategory.trim().toLowerCase(),
-  )
-    ? selectableCategories
-    : prodCategory.trim()
-      ? [prodCategory.trim(), ...selectableCategories]
-      : selectableCategories;
+  const categoryOptions = useMemo(
+    () =>
+      selectableCategories.some(
+        (c) => c.toLowerCase() === prodCategory.trim().toLowerCase(),
+      )
+        ? selectableCategories
+        : prodCategory.trim()
+          ? [prodCategory.trim(), ...selectableCategories]
+          : selectableCategories,
+    [selectableCategories, prodCategory],
+  );
+
+  const lanchoneteCategoryChips = useMemo(
+    () => buildLanchoneteCategoryChips(categoryOptions, prodCategory, 7),
+    [categoryOptions, prodCategory],
+  );
+
+  const filteredAddonGroups = useMemo(
+    () => filterAddonGroupsForProductModal(addonGroups, addonGroupSearch),
+    [addonGroups, addonGroupSearch],
+  );
+
+  if (!open || typeof document === 'undefined') return null;
 
   const parsedPricePreview = parseLocaleDecimalInput(prodPrice);
   const parsedCostPreview = prodCostPrice.trim()
@@ -198,6 +251,16 @@ export function ProductFormModal({
     normalizedBarcodePreview !== null &&
     !isValidBarcodeFormat(normalizedBarcodePreview);
 
+  const highlightXSalada = shouldHighlightXSaladaToggle(prodCategory);
+
+  const confirmInlineCategory = () => {
+    const clean = newCategoryDraft.trim().slice(0, 60);
+    if (!clean) return;
+    onProdCategoryChange(clean as ProductCategory);
+    setCreatingCategoryInline(false);
+    setNewCategoryDraft('');
+  };
+
   return createPortal(
     <div
       role="dialog"
@@ -206,13 +269,13 @@ export function ProductFormModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
-      className="fixed inset-0 z-50 bg-[#172033]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#172033]/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <form
         onSubmit={onSubmit}
-        className="w-full sm:max-w-2xl max-h-[92vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden"
+        className="mgw-app-theme w-full sm:max-w-2xl max-h-[92vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.18)] flex flex-col overflow-hidden"
       >
-        <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-center justify-between gap-3 shrink-0">
+        <header className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#E8EAF0] bg-white flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3
               id="catalog-product-modal-title"
@@ -220,12 +283,14 @@ export function ProductFormModal({
             >
               {editingProduct
                 ? `Editar ${editingProduct.name}`
-                : 'Cadastrar Novo Produto'}
+                : isAdega
+                  ? 'Cadastrar Novo Produto'
+                  : 'Cadastrar Produto'}
             </h3>
-            <p className="text-xs text-[#778094] mt-0.5">
+            <p className="text-xs text-[#778094] mt-0.5 leading-snug">
               {isAdega
                 ? 'Segmento Adega · Configure identificação, preços, custos, volume, embalagem e código de barras.'
-                : 'Defina nome, categoria, preço, foto e grupos de adicionais.'}
+                : 'Configure cardápio, preço, descrição e adicionais.'}
             </p>
           </div>
           <button
@@ -239,7 +304,7 @@ export function ProductFormModal({
           </button>
         </header>
 
-        <div className="p-5 overflow-y-auto space-y-4 bg-[#F7F8FC]/40">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 bg-[#F7F8FC]">
           {errorMessage && (
             <div
               role="alert"
@@ -247,6 +312,16 @@ export function ProductFormModal({
             >
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {inlineNotice && (
+            <div
+              role="status"
+              className="p-3 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] text-xs font-semibold text-[#166534] flex items-center gap-2"
+            >
+              <Check className="w-4 h-4 shrink-0" />
+              <span>{inlineNotice}</span>
             </div>
           )}
 
@@ -468,83 +543,217 @@ export function ProductFormModal({
             </>
           ) : (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
+              <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="prod-cat"
+                      className="block text-xs font-semibold text-[#172033]"
+                    >
+                      Categoria *
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreatingCategoryInline((v) => !v);
+                        setNewCategoryDraft('');
+                      }}
+                      className="text-xs font-bold text-[#B38300] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {creatingCategoryInline
+                          ? 'Escolher existente'
+                          : 'Nova categoria'}
+                      </span>
+                    </button>
+                  </div>
+
+                  {creatingCategoryInline ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={newCategoryDraft}
+                        onChange={(e) => setNewCategoryDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            confirmInlineCategory();
+                          }
+                        }}
+                        maxLength={60}
+                        placeholder="Ex.: Hambúrgueres, Pastéis, Porções..."
+                        aria-label="Nome da nova categoria"
+                        className="mgw-input flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={confirmInlineCategory}
+                        disabled={!newCategoryDraft.trim()}
+                        className="mgw-btn-primary whitespace-nowrap shrink-0 disabled:opacity-50"
+                      >
+                        Usar
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <select
+                        id="prod-cat"
+                        value={prodCategory}
+                        onChange={(e) =>
+                          onProdCategoryChange(e.target.value as ProductCategory)
+                        }
+                        className="mgw-input"
+                      >
+                        {categoryOptions.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+
+                      {lanchoneteCategoryChips.length > 0 && (
+                        <div
+                          className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                          aria-label="Atalhos de categoria"
+                        >
+                          {lanchoneteCategoryChips.map((chip) => {
+                            const selected =
+                              chip.toLowerCase() ===
+                              prodCategory.trim().toLowerCase();
+                            return (
+                              <button
+                                key={chip}
+                                type="button"
+                                onClick={() =>
+                                  onProdCategoryChange(chip as ProductCategory)
+                                }
+                                className={`min-h-[32px] px-3 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                  selected
+                                    ? 'bg-[#FFF2BE] border-[#F5B900] text-[#172033]'
+                                    : 'bg-[#F7F8FC] border-[#E8EAF0] text-[#5C667D] hover:border-[#D5D9E4] hover:text-[#172033]'
+                                }`}
+                              >
+                                {chip}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                <div>
                   <label
                     htmlFor="prod-name"
                     className="block text-xs font-semibold text-[#172033] mb-1.5"
                   >
-                    Nome do produto
+                    Nome do produto *
                   </label>
                   <input
                     id="prod-name"
                     type="text"
                     maxLength={80}
-                    placeholder="Ex: X-Salada, Refrigerante Tuchaua 250 ml"
+                    placeholder="Ex.: X-Salada Artesanal, Batata Média, Refri 350 ml"
                     value={prodName}
                     onChange={(e) => onProdNameChange(e.target.value)}
                     required
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
+                    className="mgw-input"
                   />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="prod-cat"
-                    className="block text-xs font-semibold text-[#172033] mb-1.5"
-                  >
-                    Categoria
-                  </label>
-                  <select
-                    id="prod-cat"
-                    value={prodCategory}
-                    onChange={(e) =>
-                      onProdCategoryChange(e.target.value as ProductCategory)
-                    }
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-                  >
-                    {categoryOptions.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
-                <div>
-                  <label
-                    htmlFor="prod-price"
-                    className="block text-xs font-semibold text-[#172033] mb-1.5"
-                  >
-                    Preço de venda individual (R$)
-                  </label>
-                  <input
-                    id="prod-price"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    inputMode="decimal"
-                    placeholder="0,00"
-                    value={prodPrice}
-                    onChange={(e) => onProdPriceChange(e.target.value)}
-                    required
-                    className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums"
-                  />
-                </div>
-
-                <div className="space-y-2.5 sm:pt-6">
-                  <label className="flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={prodCountsXSalada}
-                      onChange={(e) => onProdCountsXSaladaChange(e.target.checked)}
-                      className="w-4 h-4 accent-[#F5B900] rounded"
+                {onProdDescriptionChange && (
+                  <div>
+                    <label
+                      htmlFor="prod-description"
+                      className="block text-xs font-semibold text-[#172033] mb-1.5"
+                    >
+                      Descrição no cardápio{' '}
+                      <span className="font-normal text-[#778094]">(opcional)</span>
+                    </label>
+                    <textarea
+                      id="prod-description"
+                      rows={2}
+                      maxLength={400}
+                      placeholder="Ex.: Pão brioche, blend 160g, queijo cheddar, alface e molho da casa"
+                      value={prodDescription}
+                      onChange={(e) => onProdDescriptionChange(e.target.value)}
+                      className="mgw-input py-2.5 min-h-[68px] resize-y"
                     />
-                    <span>Contabiliza como X-Salada nos indicadores</span>
-                  </label>
-                  <label className="flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer">
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="prod-price"
+                      className="block text-xs font-semibold text-[#172033] mb-1.5"
+                    >
+                      Preço de venda (R$) *
+                    </label>
+                    <input
+                      id="prod-price"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      placeholder="Ex.: 28,00"
+                      value={prodPrice}
+                      onChange={(e) => onProdPriceChange(e.target.value)}
+                      required
+                      className="mgw-input font-mono tabular-nums"
+                    />
+                  </div>
+
+                  {onProdCostPriceChange && (
+                    <div>
+                      <label
+                        htmlFor="prod-cost-price"
+                        className="block text-xs font-semibold text-[#172033] mb-1.5"
+                      >
+                        Custo estimado (R$)
+                      </label>
+                      <input
+                        id="prod-cost-price"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        inputMode="decimal"
+                        placeholder="Ex.: 11,50"
+                        value={prodCostPrice}
+                        onChange={(e) => onProdCostPriceChange(e.target.value)}
+                        className="mgw-input font-mono tabular-nums"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {financialsPreview.hasValidCost &&
+                  financialsPreview.grossProfitPerUnit !== null && (
+                    <div className="px-3 py-2 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0] flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-[#5C667D]">
+                        Lucro unitário:{' '}
+                        <strong
+                          className={`font-mono tabular-nums ${
+                            financialsPreview.grossProfitPerUnit >= 0
+                              ? 'text-[#166534]'
+                              : 'text-[#B91C1C]'
+                          }`}
+                        >
+                          {formatCurrencyBRL(financialsPreview.grossProfitPerUnit)}
+                        </strong>
+                      </span>
+                      {financialsPreview.marginPercent !== null && (
+                        <span className="font-semibold text-[#172033] font-mono tabular-nums">
+                          Margem: {financialsPreview.marginPercent.toFixed(1)}%
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                <div className="pt-1 space-y-2.5 border-t border-[#E8EAF0]/80">
+                  <label className="flex items-center gap-2.5 text-xs sm:text-sm font-medium text-[#172033] cursor-pointer pt-1">
                     <input
                       type="checkbox"
                       checked={prodActive}
@@ -553,39 +762,131 @@ export function ProductFormModal({
                     />
                     <span>Produto ativo e disponível no cardápio</span>
                   </label>
+
+                  {highlightXSalada || prodCountsXSalada ? (
+                    <label className="flex items-start gap-2.5 text-xs sm:text-sm font-medium text-[#172033] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={prodCountsXSalada}
+                        onChange={(e) => onProdCountsXSaladaChange(e.target.checked)}
+                        className="w-4 h-4 mt-0.5 accent-[#F5B900] rounded shrink-0"
+                      />
+                      <span>
+                        <span className="block">Contabiliza como X-Salada nos indicadores</span>
+                        <span className="block text-[11px] font-normal text-[#778094]">
+                          Soma na meta diária de lanches vendidos no painel.
+                        </span>
+                      </span>
+                    </label>
+                  ) : (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => setShowIndicatorOptions((v) => !v)}
+                        aria-expanded={showIndicatorOptions}
+                        className="text-xs font-semibold text-[#778094] hover:text-[#172033] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 transition-transform ${
+                            showIndicatorOptions ? 'rotate-180' : ''
+                          }`}
+                        />
+                        <span>Opções de indicador</span>
+                      </button>
+                      {showIndicatorOptions && (
+                        <label className="mt-2 flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={prodCountsXSalada}
+                            onChange={(e) =>
+                              onProdCountsXSaladaChange(e.target.checked)
+                            }
+                            className="w-4 h-4 accent-[#F5B900] rounded"
+                          />
+                          <span>Contabiliza como X-Salada nos indicadores</span>
+                        </label>
+                      )}
+                    </div>
+                  )}
                 </div>
-              </div>
+              </section>
             </>
           )}
 
           {!isAdega && (
-            <section className="rounded-xl border border-[#E8EAF0] bg-white p-3.5 space-y-2.5">
-              <div>
-                <h4 className="text-xs font-bold text-[#172033]">
-                  Grupos de adicionais deste produto
-                </h4>
-                <p className="text-[11px] text-[#778094] mt-0.5">
-                  Selecione os grupos que o cliente poderá escolher no cardápio. Um
-                  grupo pode ser reutilizado em vários produtos.
-                </p>
+            <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="text-xs sm:text-sm font-bold text-[#172033]">
+                    Grupos de adicionais
+                  </h4>
+                  <p className="text-[11px] text-[#778094] mt-0.5">
+                    Escolha os adicionais ou sabores que o cliente seleciona no cardápio.
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-[#5C667D] font-mono tabular-nums shrink-0">
+                  {selectedAddonGroupIds.length}{' '}
+                  {selectedAddonGroupIds.length === 1
+                    ? 'selecionado'
+                    : 'selecionados'}
+                </span>
               </div>
-  
+
+              {addonGroups.length > 4 && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#778094] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={addonGroupSearch}
+                    onChange={(e) => setAddonGroupSearch(e.target.value)}
+                    placeholder="Buscar grupo ou opção..."
+                    aria-label="Buscar grupo de adicionais"
+                    className="mgw-input pl-9"
+                  />
+                </div>
+              )}
+
               {addonGroups.length === 0 ? (
-                <p className="text-xs text-[#778094] bg-[#F7F8FC] rounded-lg px-3 py-2">
-                  Nenhum grupo de adicionais cadastrado ainda. Crie grupos na aba
-                  Adicionais.
+                <div className="bg-[#F7F8FC] border border-dashed border-[#D9DEE8] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <p className="text-xs text-[#778094]">
+                    Nenhum grupo de adicionais cadastrado ainda.
+                  </p>
+                  {onOpenCreateAddonGroup && (
+                    <button
+                      type="button"
+                      onClick={onOpenCreateAddonGroup}
+                      className="mgw-btn-secondary min-h-[36px] text-xs whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Criar primeiro grupo</span>
+                    </button>
+                  )}
+                </div>
+              ) : filteredAddonGroups.length === 0 ? (
+                <p className="text-xs text-[#778094] bg-[#F7F8FC] rounded-lg px-3 py-2.5 text-center">
+                  Nenhum grupo encontrado para “{addonGroupSearch}”.
                 </p>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {addonGroups.map((group) => {
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-0.5">
+                  {filteredAddonGroups.map((group) => {
                     const checked = selectedAddonGroupIds.includes(group.id);
+                    const previewOptions = group.options
+                      .slice(0, 3)
+                      .map((opt) =>
+                        opt.price > 0
+                          ? `${opt.name} (+${formatCurrencyBRL(opt.price)})`
+                          : opt.name,
+                      )
+                      .join(', ');
+                    const remainingOptions =
+                      group.options.length > 3 ? ` +${group.options.length - 3}` : '';
                     return (
                       <label
                         key={group.id}
-                        className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                        className={`flex items-start gap-2.5 p-3 rounded-xl border text-xs cursor-pointer transition-colors ${
                           checked
-                            ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#172033]'
-                            : 'bg-[#F7F8FC]/60 border-[#E8EAF0] text-[#172033] hover:border-[#D5D9E4]'
+                            ? 'bg-[#FFFBEB] border-[#F5B900] text-[#172033]'
+                            : 'bg-[#F7F8FC]/70 border-[#E8EAF0] text-[#172033] hover:border-[#D5D9E4]'
                         }`}
                       >
                         <input
@@ -596,16 +897,32 @@ export function ProductFormModal({
                           }
                           className="w-4 h-4 mt-0.5 accent-[#F5B900] rounded shrink-0"
                         />
-                        <span className="min-w-0">
-                          <span className="block font-semibold truncate">
-                            {group.name}
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className="font-semibold truncate">
+                              {group.name}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold shrink-0 ${
+                                group.isRequired
+                                  ? 'text-[#B45309]'
+                                  : 'text-[#778094]'
+                              }`}
+                            >
+                              {group.isRequired ? 'Obrigatório' : 'Opcional'}
+                            </span>
                           </span>
                           <span className="block text-[11px] text-[#778094] font-mono tabular-nums mt-0.5">
                             {group.options.length}{' '}
-                            {group.options.length === 1 ? 'opção' : 'opções'} ·{' '}
-                            {group.isRequired ? 'Obrigatório' : 'Opcional'} (mín.{' '}
-                            {group.minSelect} / máx. {group.maxSelect})
+                            {group.options.length === 1 ? 'opção' : 'opções'} · mín.{' '}
+                            {group.minSelect} / máx. {group.maxSelect}
                           </span>
+                          {previewOptions && (
+                            <span className="block text-[11px] text-[#5C667D] truncate mt-1">
+                              {previewOptions}
+                              {remainingOptions}
+                            </span>
+                          )}
                         </span>
                       </label>
                     );
@@ -632,19 +949,11 @@ export function ProductFormModal({
           />
         </div>
 
-        <footer className="px-5 py-3.5 border-t border-[#E8EAF0] bg-white flex flex-wrap items-center justify-end gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-            className="mgw-btn-secondary"
-          >
-            Cancelar
-          </button>
+        <footer className="px-4 sm:px-5 py-3 border-t border-[#E8EAF0] bg-white shrink-0 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
           <button
             type="submit"
             disabled={saving || uploadingImage}
-            className="mgw-btn-primary disabled:opacity-60"
+            className="mgw-btn-primary w-full sm:w-auto sm:order-3 min-h-[42px] disabled:opacity-60"
           >
             {saving ? (
               <>
@@ -654,11 +963,39 @@ export function ProductFormModal({
             ) : uploadingImage ? (
               <span>Enviando foto...</span>
             ) : editingProduct ? (
-              <span>Salvar Produto</span>
+              <span>Salvar alterações</span>
             ) : (
-              <span>Cadastrar Produto</span>
+              <span>Salvar produto</span>
             )}
           </button>
+
+          <div
+            className={`grid gap-2 sm:contents ${
+              !editingProduct && onSaveAndAddAnother && !isAdega
+                ? 'grid-cols-2'
+                : 'grid-cols-1'
+            }`}
+          >
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="mgw-btn-secondary w-full sm:w-auto sm:order-1 min-h-[42px]"
+            >
+              Cancelar
+            </button>
+            {!editingProduct && onSaveAndAddAnother && !isAdega && (
+              <button
+                type="button"
+                disabled={saving || uploadingImage}
+                onClick={onSaveAndAddAnother}
+                className="mgw-btn-secondary w-full sm:w-auto sm:order-2 min-h-[42px] whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Salvar e criar outro</span>
+              </button>
+            )}
+          </div>
         </footer>
       </form>
     </div>,
@@ -691,6 +1028,7 @@ interface ComboFormModalProps {
   selectedProdToAdd: string;
   onSelectedProdToAddChange: (productId: string) => void;
   onAddProductToCombo: () => void;
+  onAddSpecificProduct?: (productId: string) => void;
   onUpdateComboItemQty: (productId: string, delta: number) => void;
   saving: boolean;
   errorMessage: string | null;
@@ -723,17 +1061,82 @@ export function ComboFormModal({
   selectedProdToAdd,
   onSelectedProdToAddChange,
   onAddProductToCombo,
+  onAddSpecificProduct,
   onUpdateComboItemQty,
   saving,
   errorMessage,
   onClose,
   onSubmit,
 }: ComboFormModalProps) {
+  const [itemSearch, setItemSearch] = useState('');
+  const [itemCategoryFilter, setItemCategoryFilter] = useState('Todas');
+  const [showInactiveItems, setShowInactiveItems] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setItemSearch('');
+      setItemCategoryFilter('Todas');
+      setShowInactiveItems(false);
+    }
+  }, [open, editingCombo?.id]);
+
   useEscapeClose(open, () => {
     if (!saving) onClose();
   });
 
+  const categoryTabs = useMemo(
+    () => buildLanchoneteComboCategoryTabs(products),
+    [products],
+  );
+
+  const inactiveProductsCount = useMemo(
+    () => products.filter((p) => !p.active).length,
+    [products],
+  );
+
+  const filteredSelectorProducts = useMemo(
+    () =>
+      filterLanchoneteComboProducts(products, {
+        search: itemSearch,
+        category: itemCategoryFilter,
+        showInactive: showInactiveItems,
+      }),
+    [products, itemSearch, itemCategoryFilter, showInactiveItems],
+  );
+
+  const summary = useMemo(
+    () =>
+      calculateLanchoneteComboSummary(
+        comboItems,
+        products,
+        comboPrice,
+        comboCost,
+      ),
+    [comboItems, products, comboPrice, comboCost],
+  );
+
+  const productById = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products],
+  );
+
+  const comboItemQtyById = useMemo(
+    () => new Map(comboItems.map((i) => [i.productId, i.quantity])),
+    [comboItems],
+  );
+
   if (!open || typeof document === 'undefined') return null;
+
+  const handleQuickAddProduct = (productId: string) => {
+    if (onAddSpecificProduct) {
+      onAddSpecificProduct(productId);
+      return;
+    }
+    onSelectedProdToAddChange(productId);
+    if (selectedProdToAdd === productId) {
+      onAddProductToCombo();
+    }
+  };
 
   return createPortal(
     <div
@@ -743,13 +1146,13 @@ export function ComboFormModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
-      className="fixed inset-0 z-50 bg-[#172033]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-50 bg-[#172033]/55 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <form
         onSubmit={onSubmit}
-        className="w-full sm:max-w-2xl max-h-[92vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden"
+        className="mgw-app-theme w-full sm:max-w-2xl max-h-[92vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.18)] flex flex-col overflow-hidden"
       >
-        <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-center justify-between gap-3 shrink-0">
+        <header className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[#E8EAF0] bg-white flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <h3
               id="catalog-combo-modal-title"
@@ -757,10 +1160,10 @@ export function ComboFormModal({
             >
               {editingCombo
                 ? `Editar ${editingCombo.name}`
-                : 'Cadastrar Novo Combo'}
+                : 'Novo Combo'}
             </h3>
-            <p className="text-xs text-[#778094] mt-0.5">
-              Monte a composição dos produtos e configure o preço promocional.
+            <p className="text-xs text-[#778094] mt-0.5 leading-snug">
+              Monte os itens da promoção e compare com o preço avulso.
             </p>
           </div>
           <button
@@ -774,7 +1177,7 @@ export function ComboFormModal({
           </button>
         </header>
 
-        <div className="p-5 overflow-y-auto space-y-4 bg-[#F7F8FC]/40">
+        <div className="p-4 sm:p-5 overflow-y-auto space-y-4 bg-[#F7F8FC]">
           {errorMessage && (
             <div
               role="alert"
@@ -785,24 +1188,298 @@ export function ComboFormModal({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* 1. Identificação do combo */}
+          <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
+            <div>
+              <h4 className="text-xs sm:text-sm font-bold text-[#172033]">
+                1. Identificação do combo
+              </h4>
+              <p className="text-[11px] text-[#778094] mt-0.5">
+                Nome comercial e descrição exibida para o cliente no cardápio.
+              </p>
+            </div>
+
             <div>
               <label
                 htmlFor="combo-name"
                 className="block text-xs font-semibold text-[#172033] mb-1.5"
               >
-                Nome do combo
+                Nome do combo *
               </label>
               <input
                 id="combo-name"
                 type="text"
                 maxLength={80}
-                placeholder="Ex: Combo 1, Combo Família"
+                placeholder="Ex.: Combo X-Salada + Refri, Combo Família"
                 value={comboName}
                 onChange={(e) => onComboNameChange(e.target.value)}
                 required
-                className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
+                className="mgw-input"
               />
+            </div>
+
+            <div>
+              <label
+                htmlFor="combo-desc"
+                className="block text-xs font-semibold text-[#172033] mb-1.5"
+              >
+                Descrição no cardápio{' '}
+                <span className="font-normal text-[#778094]">(opcional)</span>
+              </label>
+              <textarea
+                id="combo-desc"
+                rows={2}
+                maxLength={240}
+                placeholder={
+                  summary.autoDescription
+                    ? `Se vazio, preenche automático: ${summary.autoDescription}`
+                    : 'Ex.: 2 X-Saladas + 1 Batata Média + 1 Refrigerante 1 L'
+                }
+                value={comboDescription}
+                onChange={(e) => onComboDescriptionChange(e.target.value)}
+                className="mgw-input py-2.5 min-h-[64px] resize-y"
+              />
+            </div>
+
+            <label className="inline-flex items-center gap-2.5 text-xs sm:text-sm font-medium text-[#172033] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comboActive}
+                onChange={(e) => onComboActiveChange(e.target.checked)}
+                className="w-4 h-4 accent-[#F5B900] rounded"
+              />
+              <span>Combo ativo na tela de Nova Venda e Cardápio Digital</span>
+            </label>
+          </section>
+
+          {/* 2. Itens do combo */}
+          <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-xs sm:text-sm font-bold text-[#172033]">
+                  2. Itens que compõem o combo
+                </h4>
+                <p className="text-[11px] text-[#778094] mt-0.5">
+                  Toque em incluir para montar a combinação.
+                </p>
+              </div>
+              <span className="text-xs font-semibold text-[#5C667D] font-mono tabular-nums shrink-0">
+                {summary.totalUnits} {summary.totalUnits === 1 ? 'item' : 'itens'}
+              </span>
+            </div>
+
+            <div className="rounded-xl border border-[#E8EAF0] bg-[#F7F8FC] p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative flex-1 min-w-[180px]">
+                  <Search className="w-4 h-4 text-[#778094] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="search"
+                    value={itemSearch}
+                    onChange={(e) => setItemSearch(e.target.value)}
+                    placeholder="Buscar lanche, bebida ou porção..."
+                    aria-label="Buscar produto para adicionar ao combo"
+                    className="mgw-input pl-9 bg-white"
+                  />
+                </div>
+
+                {inactiveProductsCount > 0 && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-[#5C667D] cursor-pointer select-none whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={showInactiveItems}
+                      onChange={(e) => setShowInactiveItems(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#F5B900] rounded"
+                    />
+                    <span>Mostrar inativos ({inactiveProductsCount})</span>
+                  </label>
+                )}
+              </div>
+
+              {categoryTabs.length > 2 && (
+                <div
+                  className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                  aria-label="Filtrar produtos por categoria"
+                >
+                  {categoryTabs.map((cat) => {
+                    const active = itemCategoryFilter === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setItemCategoryFilter(cat)}
+                        className={`min-h-[30px] px-2.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#FFF2BE] border-[#F5B900] text-[#172033]'
+                            : 'bg-white border-[#E8EAF0] text-[#5C667D] hover:text-[#172033]'
+                        }`}
+                      >
+                        {cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {filteredSelectorProducts.length === 0 ? (
+                <p className="text-xs text-[#778094] bg-white border border-[#E8EAF0] rounded-xl px-3 py-3 text-center">
+                  Nenhum produto encontrado com os filtros atuais.
+                </p>
+              ) : (
+                <div className="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
+                  {filteredSelectorProducts.map((prod) => {
+                    const addedQty = comboItemQtyById.get(prod.id) ?? 0;
+                    return (
+                      <div
+                        key={prod.id}
+                        className={`px-3 py-2 rounded-xl border bg-white flex items-center justify-between gap-2.5 transition-colors ${
+                          addedQty > 0
+                            ? 'border-[#F5B900]/70 bg-[#FFFDF4]'
+                            : 'border-[#E8EAF0]'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs sm:text-sm font-semibold text-[#172033] truncate">
+                            {prod.name}
+                          </p>
+                          <p className="text-[11px] text-[#778094] truncate font-mono tabular-nums">
+                            {prod.category} · {formatCurrencyBRL(prod.unitPrice)}
+                            {!prod.active ? ' · Inativo' : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickAddProduct(prod.id)}
+                          aria-label={
+                            addedQty > 0
+                              ? `Adicionar mais 1 ${prod.name}`
+                              : `Incluir ${prod.name} no combo`
+                          }
+                          className={`min-h-[38px] px-3 rounded-xl border text-xs font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer transition-colors ${
+                            addedQty > 0
+                              ? 'bg-[#ECFDF5] border-[#86EFAC] text-[#166534] hover:bg-[#DCFCE7]'
+                              : 'bg-[#FFFBEB] border-[#FDE68A] text-[#8A6200] hover:bg-[#FFF2BE]'
+                          }`}
+                        >
+                          {addedQty > 0 ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>+1 ({addedQty})</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Incluir</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {comboItems.length === 0 ? (
+              <p className="text-xs text-[#778094] bg-[#F7F8FC] border border-dashed border-[#D9DEE8] rounded-xl px-3 py-3 text-center">
+                Toque em “Incluir” acima para adicionar os produtos do combo.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#E8EAF0] border border-[#E8EAF0] rounded-xl bg-[#F7F8FC]/60">
+                {comboItems.map((item) => {
+                  const matchedProd = productById.get(item.productId);
+                  const unitPrice = matchedProd?.unitPrice ?? 0;
+                  const lineTotal = unitPrice * item.quantity;
+                  return (
+                    <div
+                      key={item.productId}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs sm:text-sm font-semibold text-[#172033] truncate">
+                          {item.productName}
+                        </p>
+                        <p className="text-[11px] text-[#778094] font-mono tabular-nums mt-0.5">
+                          {unitPrice > 0
+                            ? `${item.quantity} × ${formatCurrencyBRL(unitPrice)} = ${formatCurrencyBRL(lineTotal)}`
+                            : `${item.quantity} un`}
+                          {item.countsAsXSalada ? ' · Meta X-Salada' : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onUpdateComboItemQty(item.productId, -1)}
+                          aria-label={`Diminuir quantidade de ${item.productName}`}
+                          className="w-9 h-9 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] flex items-center justify-center text-[#172033] cursor-pointer"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="w-7 text-center text-sm font-bold text-[#172033] font-mono tabular-nums">
+                          {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onUpdateComboItemQty(item.productId, 1)}
+                          aria-label={`Aumentar quantidade de ${item.productName}`}
+                          className="w-9 h-9 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] flex items-center justify-center text-[#172033] cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateComboItemQty(item.productId, -item.quantity)
+                          }
+                          aria-label={`Remover ${item.productName} do combo`}
+                          className="w-9 h-9 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#FECACA] hover:bg-[#FEF2F2] flex items-center justify-center text-[#778094] hover:text-[#E35D62] cursor-pointer ml-0.5"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* 3. Preço promocional, avulsos e margem */}
+          <section className="rounded-xl border border-[#E8EAF0] bg-white p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs sm:text-sm font-bold text-[#172033]">
+                  3. Preço promocional e margem
+                </h4>
+                <p className="text-[11px] text-[#778094] mt-0.5">
+                  Compare o valor promocional com a soma dos itens separados.
+                </p>
+              </div>
+              {summary.standaloneTotal > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-[#5C667D] font-mono tabular-nums mr-0.5">
+                    Avulsos: {formatCurrencyBRL(summary.standaloneTotal)}
+                  </span>
+                  {LANCHONETE_COMBO_DISCOUNT_PRESETS.map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() =>
+                        onComboPriceChange(
+                          String(
+                            calculateComboDiscountPrice(
+                              summary.standaloneTotal,
+                              pct,
+                            ),
+                          ),
+                        )
+                      }
+                      className="min-h-[30px] px-2.5 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] hover:bg-[#FFF2BE] text-[11px] font-bold text-[#8A6200] font-mono tabular-nums cursor-pointer"
+                    >
+                      -{pct}%
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -811,7 +1488,7 @@ export function ComboFormModal({
                   htmlFor="combo-price"
                   className="block text-xs font-semibold text-[#172033] mb-1.5"
                 >
-                  Preço de venda (R$)
+                  Preço do combo (R$) *
                 </label>
                 <input
                   id="combo-price"
@@ -819,20 +1496,34 @@ export function ComboFormModal({
                   min="0.01"
                   step="0.01"
                   inputMode="decimal"
-                  placeholder="27,00"
+                  placeholder="Ex.: 27,00"
                   value={comboPrice}
                   onChange={(e) => onComboPriceChange(e.target.value)}
                   required
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums"
+                  className="mgw-input font-mono tabular-nums"
                 />
               </div>
+
               <div>
-                <label
-                  htmlFor="combo-cost"
-                  className="block text-xs font-semibold text-[#172033] mb-1.5"
-                >
-                  Custo est. (opcional)
-                </label>
+                <div className="flex items-center justify-between gap-1 mb-1.5">
+                  <label
+                    htmlFor="combo-cost"
+                    className="block text-xs font-semibold text-[#172033]"
+                  >
+                    Custo est. (R$)
+                  </label>
+                  {summary.suggestedCostTotal > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onComboCostChange(String(summary.suggestedCostTotal))
+                      }
+                      className="text-[11px] font-semibold text-[#B38300] hover:underline font-mono tabular-nums cursor-pointer truncate"
+                    >
+                      Usar {formatCurrencyBRL(summary.suggestedCostTotal)}
+                    </button>
+                  )}
+                </div>
                 <input
                   id="combo-cost"
                   type="number"
@@ -842,117 +1533,49 @@ export function ComboFormModal({
                   placeholder="0,00"
                   value={comboCost}
                   onChange={(e) => onComboCostChange(e.target.value)}
-                  className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033] font-mono tabular-nums"
+                  className="mgw-input font-mono tabular-nums"
                 />
               </div>
             </div>
-          </div>
 
-          <div>
-            <label
-              htmlFor="combo-desc"
-              className="block text-xs font-semibold text-[#172033] mb-1.5"
-            >
-              Descrição (opcional — preenchida automaticamente se vazio)
-            </label>
-            <input
-              id="combo-desc"
-              type="text"
-              maxLength={240}
-              placeholder="Ex: 2 X-Saladas + 1 Refrigerante Tuchaua 1 L"
-              value={comboDescription}
-              onChange={(e) => onComboDescriptionChange(e.target.value)}
-              className="w-full min-h-[42px] px-3.5 rounded-xl bg-white border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-            />
-          </div>
-
-          <section className="rounded-xl border border-[#E8EAF0] bg-white p-3.5 space-y-3">
-            <div>
-              <h4 className="text-xs font-bold text-[#172033]">
-                Produtos que compõem este combo
-              </h4>
-              <p className="text-[11px] text-[#778094] mt-0.5">
-                Adicione os itens e ajuste as quantidades de cada produto.
-              </p>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <select
-                aria-label="Selecionar produto para adicionar ao combo"
-                value={selectedProdToAdd}
-                onChange={(e) => onSelectedProdToAddChange(e.target.value)}
-                className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-[#F7F8FC] border border-[#E8EAF0] focus:border-[#F5B900] focus:outline-none text-sm text-[#172033]"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} {!p.active ? '(Inativo)' : ''}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={onAddProductToCombo}
-                className="min-h-[42px] px-4 rounded-xl bg-[#FFFBEB] border border-[#FDE68A] hover:bg-[#FFF2BE] text-[#8A6200] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Adicionar produto</span>
-              </button>
-            </div>
-
-            {comboItems.length === 0 ? (
-              <p className="text-xs text-[#778094] bg-[#F7F8FC] rounded-lg px-3 py-2">
-                Nenhum produto adicionado ao combo ainda.
-              </p>
-            ) : (
-              <div className="divide-y divide-[#E8EAF0] border border-[#E8EAF0] rounded-xl bg-[#F7F8FC]/60">
-                {comboItems.map((item) => (
-                  <div
-                    key={item.productId}
-                    className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+            {(summary.standaloneTotal > 0 || summary.grossProfit !== null) && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                <div className="px-3 py-2 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0]">
+                  <p className="text-[11px] text-[#778094]">Itens avulsos</p>
+                  <p className="text-xs sm:text-sm font-bold text-[#172033] font-mono tabular-nums">
+                    {formatCurrencyBRL(summary.standaloneTotal)}
+                  </p>
+                </div>
+                <div className="px-3 py-2 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0]">
+                  <p className="text-[11px] text-[#778094]">Economia cliente</p>
+                  <p className="text-xs sm:text-sm font-bold text-[#166534] font-mono tabular-nums">
+                    {summary.discountAmount > 0
+                      ? `-${formatCurrencyBRL(summary.discountAmount)} (${summary.discountPercent}%)`
+                      : '—'}
+                  </p>
+                </div>
+                <div className="px-3 py-2 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0]">
+                  <p className="text-[11px] text-[#778094]">Lucro bruto est.</p>
+                  <p
+                    className={`text-xs sm:text-sm font-bold font-mono tabular-nums ${
+                      summary.grossProfit !== null && summary.grossProfit < 0
+                        ? 'text-[#B91C1C]'
+                        : 'text-[#166534]'
+                    }`}
                   >
-                    <div className="min-w-0">
-                      <p className="text-xs sm:text-sm font-semibold text-[#172033] truncate">
-                        {item.productName}
-                      </p>
-                      {item.countsAsXSalada && (
-                        <p className="text-[11px] font-medium text-[#16A36A]">
-                          Contabiliza como X-Salada
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateComboItemQty(item.productId, -1)}
-                        aria-label={`Diminuir quantidade de ${item.productName}`}
-                        className="w-8 h-8 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] flex items-center justify-center text-[#172033] cursor-pointer"
-                      >
-                        <Minus className="w-3.5 h-3.5" />
-                      </button>
-                      <span className="w-7 text-center text-sm font-bold text-[#172033] font-mono tabular-nums">
-                        {item.quantity}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onUpdateComboItemQty(item.productId, 1)}
-                        aria-label={`Aumentar quantidade de ${item.productName}`}
-                        className="w-8 h-8 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#F5B900] flex items-center justify-center text-[#172033] cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateComboItemQty(item.productId, -item.quantity)
-                        }
-                        aria-label={`Remover ${item.productName} do combo`}
-                        className="w-8 h-8 rounded-lg bg-white border border-[#E8EAF0] hover:border-[#FECACA] hover:bg-[#FEF2F2] flex items-center justify-center text-[#778094] hover:text-[#E35D62] cursor-pointer ml-1"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                    {summary.grossProfit !== null
+                      ? formatCurrencyBRL(summary.grossProfit)
+                      : '—'}
+                  </p>
+                </div>
+                <div className="px-3 py-2 rounded-lg bg-[#F7F8FC] border border-[#E8EAF0]">
+                  <p className="text-[11px] text-[#778094]">Margem</p>
+                  <p className="text-xs sm:text-sm font-bold text-[#172033] font-mono tabular-nums">
+                    {summary.marginPercent !== null
+                      ? `${summary.marginPercent}%`
+                      : '—'}
+                  </p>
+                </div>
               </div>
             )}
           </section>
@@ -972,45 +1595,44 @@ export function ComboFormModal({
             onUploadingChange={onUploadingImageChange}
             disabled={saving}
           />
-
-          <label className="inline-flex items-center gap-2.5 text-xs font-medium text-[#172033] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={comboActive}
-              onChange={(e) => onComboActiveChange(e.target.checked)}
-              className="w-4 h-4 accent-[#F5B900] rounded"
-            />
-            <span>Combo ativo (disponível na tela de Nova Venda e cardápio)</span>
-          </label>
         </div>
 
-        <footer className="px-5 py-3.5 border-t border-[#E8EAF0] bg-white flex flex-wrap items-center justify-end gap-2 shrink-0">
-          <button
-            type="button"
-            disabled={saving}
-            onClick={onClose}
-            className="mgw-btn-secondary"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={saving || uploadingImage}
-            className="mgw-btn-primary disabled:opacity-60"
-          >
-            {saving ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Salvando...</span>
-              </>
-            ) : uploadingImage ? (
-              <span>Enviando foto...</span>
-            ) : editingCombo ? (
-              <span>Salvar Alterações</span>
-            ) : (
-              <span>Cadastrar Combo</span>
-            )}
-          </button>
+        <footer className="px-4 sm:px-5 py-3 border-t border-[#E8EAF0] bg-white shrink-0 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="hidden sm:block text-xs text-[#778094] font-mono tabular-nums truncate">
+            {summary.totalUnits} {summary.totalUnits === 1 ? 'item' : 'itens'} ·
+            Avulsos {formatCurrencyBRL(summary.standaloneTotal)}
+            {summary.marginPercent !== null
+              ? ` · Margem ${summary.marginPercent}%`
+              : ''}
+          </p>
+          <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="mgw-btn-secondary w-full sm:w-auto min-h-[42px]"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={saving || uploadingImage}
+              className="mgw-btn-primary w-full sm:w-auto min-h-[42px] disabled:opacity-60"
+            >
+              {saving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : uploadingImage ? (
+                <span>Enviando foto...</span>
+              ) : editingCombo ? (
+                <span>Salvar Alterações</span>
+              ) : (
+                <span>Cadastrar Combo</span>
+              )}
+            </button>
+          </div>
         </footer>
       </form>
     </div>,
@@ -1057,7 +1679,7 @@ export function CategoryFormModal({
     >
       <form
         onSubmit={onSubmit}
-        className="w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] overflow-hidden"
+        className="mgw-app-theme w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] overflow-hidden"
       >
         <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-center justify-between gap-3">
           <div>
@@ -1206,7 +1828,7 @@ export function AddonGroupFormModal({
     >
       <form
         onSubmit={onSubmit}
-        className="w-full sm:max-w-lg max-h-[92vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden"
+        className="mgw-app-theme w-full sm:max-w-lg max-h-[92vh] bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] flex flex-col overflow-hidden"
       >
         <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-center justify-between gap-3 shrink-0">
           <div>
@@ -1458,7 +2080,7 @@ export function AddonOptionEditModal({
     >
       <form
         onSubmit={onSubmit}
-        className="w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] overflow-hidden"
+        className="mgw-app-theme w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] overflow-hidden"
       >
         <header className="px-5 py-4 border-b border-[#E8EAF0] flex items-center justify-between gap-3">
           <div>
@@ -1603,7 +2225,7 @@ export function CatalogConfirmDeleteModal({
       }}
       className="fixed inset-0 z-50 bg-[#172033]/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
-      <div className="w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] overflow-hidden">
+      <div className="mgw-app-theme w-full sm:max-w-md bg-white border border-[#E8EAF0] rounded-t-2xl sm:rounded-2xl shadow-[0_18px_42px_rgba(23,32,51,0.16)] overflow-hidden">
         <div className="p-5 flex items-start gap-3.5">
           <div className="w-10 h-10 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[#E35D62] flex items-center justify-center shrink-0">
             <AlertTriangle className="w-5 h-5" />
