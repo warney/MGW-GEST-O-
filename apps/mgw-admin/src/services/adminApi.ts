@@ -480,6 +480,27 @@ export async function manageSubscriptionExpiry(params: {
   });
 }
 
+export interface MercadoPagoHealth {
+  status: 'healthy' | 'awaiting_event' | 'recent_webhook_error' | 'configuration_incomplete' | 'webhook_secret_missing' | 'unknown';
+  environment: string | null;
+  accessTokenConfigured: boolean;
+  webhookSecretConfigured: boolean;
+  webhookUrl: string;
+  lastWebhookAt: string | null;
+  lastWebhookStatus: string | null;
+  lastWebhookSignatureVerified: boolean | null;
+  recentWebhookCount: number;
+  failedWebhookCount: number;
+}
+
+export async function fetchMercadoPagoHealth(): Promise<MercadoPagoHealth> {
+  const supabase = getSupabaseAdminClient();
+  const { data, error } = await supabase.functions.invoke('admin-mp-health', { body: {} });
+  if (error) throw new Error(error.message || 'Falha ao consultar diagnóstico do Mercado Pago.');
+  if (!data || typeof data.status !== 'string') throw new Error('Resposta inválida do diagnóstico do Mercado Pago.');
+  return data as MercadoPagoHealth;
+}
+
 export async function fetchFinanceSummary(segment = 'all'): Promise<FinanceSummary> {
   const normalizedSegment = segment.trim().toLowerCase() || 'all';
   try {

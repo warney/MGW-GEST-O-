@@ -5,6 +5,7 @@ import {
   DollarSign,
   Download,
   Info,
+  RefreshCw,
   Plus,
   Receipt,
   Search,
@@ -18,6 +19,7 @@ import {
   fetchFinanceSummary,
   fetchPayments,
   recordManualPayment,
+  fetchMercadoPagoHealth,
 } from '../services/adminApi';
 import { exportPaymentsToExcel } from '../services/exportReports';
 import {
@@ -26,6 +28,7 @@ import {
   formatDateTimeBr,
 } from '../services/rbac';
 import { getRegisteredSegmentDescriptors } from '../services/segmentRegistry';
+import type { MercadoPagoHealth } from '../services/adminApi';
 import type {
   EstablishmentRecord,
   FinanceSummary,
@@ -55,6 +58,9 @@ export function FinanceView({
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [mpHealth, setMpHealth] = useState<MercadoPagoHealth | null>(null);
+  const [mpHealthLoading, setMpHealthLoading] = useState(false);
+  const [mpHealthError, setMpHealthError] = useState<string | null>(null);
 
   const [manualOpen, setManualOpen] = useState(false);
   const [tenants, setTenants] = useState<EstablishmentRecord[]>([]);
@@ -81,6 +87,15 @@ export function FinanceView({
       ]);
       setSummary(sumRes);
       setPayments(payRes);
+      try {
+        setMpHealthLoading(true);
+        setMpHealthError(null);
+        setMpHealth(await fetchMercadoPagoHealth());
+      } catch (healthErr) {
+        setMpHealthError(healthErr instanceof Error ? healthErr.message : 'Não foi possível verificar a integração.');
+      } finally {
+        setMpHealthLoading(false);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao carregar dados financeiros.');
     } finally {
@@ -203,17 +218,48 @@ export function FinanceView({
         </div>
       </div>
 
-      <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-900 flex items-start gap-2.5">
-        <Info className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-        <div>
-          <p className="font-semibold text-amber-900">
-            Integração automática com Mercado Pago pendente de ativação
+      <div className={`rounded-xl border p-4 text-xs flex items-start gap-3 ${
+        mpHealth?.status === 'healthy'
+          ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-900'
+          : mpHealth?.status === 'configuration_incomplete' || mpHealth?.status === 'webhook_secret_missing'
+            ? 'border-rose-500/30 bg-rose-500/5 text-rose-900'
+            : 'border-amber-500/35 bg-amber-500/10 text-amber-950'
+      }`}>
+        <Info className="h-4 w-4 shrink-0 mt-0.5" />
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="font-semibold">
+              {mpHealthLoading ? 'Verificando integração Mercado Pago…'
+                : mpHealth?.status === 'healthy' ? 'Mercado Pago configurado; webhook processando eventos'
+                : mpHealth?.status === 'configuration_incomplete' ? 'Configuração de produção incompleta'
+                : mpHealth?.status === 'webhook_secret_missing' ? 'Chave de assinatura do webhook ausente'
+                : mpHealth?.status === 'recent_webhook_error' ? 'Falha em notificações recentes do Mercado Pago'
+                : mpHealth?.status === 'awaiting_event' ? 'Configuração presente; aguardando evento recente'
+                : 'Não foi possível confirmar a integração Mercado Pago'}
+            </p>
+            <button type="button" onClick={() => void loadFinance()} disabled={loading || mpHealthLoading}
+              className="inline-flex items-center gap-1 rounded-md border border-current/20 px-2 py-1 font-medium disabled:opacity-50">
+              <RefreshCw className={`h-3 w-3 ${mpHealthLoading ? 'animate-spin' : ''}`} /> Verificar
+            </button>
+          </div>
+          <p className="opacity-90">
+            Ambiente: <strong>{mpHealth?.environment || 'não identificado'}</strong> ·
+            Token: <strong>{mpHealth?.accessTokenConfigured ? 'presente' : 'ausente'}</strong> ·
+            Segredo webhook: <strong>{mpHealth?.webhookSecretConfigured ? 'presente' : 'ausente'}</strong>
           </p>
-          <p className="text-amber-800 mt-0.5">
-            Os cálculos de MRR e ARR refletem as assinaturas ativas reais na tabela{' '}
-            <code className="font-mono">subscriptions</code>. Enquanto os webhooks do Mercado Pago
-            não estão ativos, recebimentos via Pix ou transferência podem ser lançados manualmente
-            com auditoria e MFA.
+          <p className="opacity-90">
+            {mpHealth?.lastWebhookAt
+              ? `Último webhook: ${formatDateTimeBr(mpHealth.lastWebhookAt)} · ${mpHealth.lastWebhookStatus || 'sem status'}`
+              : 'Nenhum webhook registrado no histórico consultado.'}
+            {typeof mpHealth?.recentWebhookCount === 'number' ? ` · ${mpHealth.recentWebhookCount} evento(s) nos últimos 7 dias` : ''}
+            {typeof mpHealth?.failedWebhookCount === 'number' ? ` · ${mpHealth.failedWebhookCount} falha(s)` : ''}
+            {mpHealth?.lastWebhookSignatureVerified !== null && mpHealth?.lastWebhookSignatureVerified !== undefined
+              ? ` · HMAC ${mpHealth.lastWebhookSignatureVerified ? 'validado' : 'não validado (conferência pela API)'}`
+              : ''}
+          </p>
+          {mpHealthError && <p className="font-medium">Diagnóstico indisponível: {mpHealthError}</p>}
+          <p className="opacity-80">
+            A URL do endpoint é publicada no Supabase; o cadastro da URL e dos eventos no painel do Mercado Pago precisa ser confirmado pelo histórico de notificações. Nenhum segredo é exibido aqui.
           </p>
         </div>
       </div>
