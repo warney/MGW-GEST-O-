@@ -440,6 +440,7 @@ function AppContent() {
   const swPushedOrderIdsRef = useRef<Set<string>>(new Set());
   const ordersInitializedRef = useRef(false);
   const [ordersSyncTick, setOrdersSyncTick] = useState(0);
+  const refreshAllTenantDataRef = useRef<(() => Promise<void>) | null>(null);
   const prevSyncedTenantRef = useRef<string | null>(null);
   const ordersRefreshPromiseRef = useRef<{
     resolve: () => void;
@@ -868,6 +869,9 @@ function AppContent() {
       onDeliveryPricingSettings: setDeliveryPricingSettings,
       onCustomerClassificationConfig: setCustomerClassificationConfig,
       onInventory: setInventory,
+      onRefreshAvailable: (refresh) => {
+        refreshAllTenantDataRef.current = refresh;
+      },
       onReady: () => {
         setDataLoading(false);
         const pending = ordersRefreshPromiseRef.current;
@@ -887,7 +891,10 @@ function AppContent() {
       },
     });
 
-    return unsub;
+    return () => {
+      refreshAllTenantDataRef.current = null;
+      unsub();
+    };
   }, [dataContext, ordersSyncTick]);
 
   function handleRefreshOrders(): Promise<void> {
@@ -898,7 +905,19 @@ function AppContent() {
     }
     return new Promise<void>((resolve, reject) => {
       ordersRefreshPromiseRef.current = { resolve, reject };
-      setOrdersSyncTick((n) => n + 1);
+      const refresh = refreshAllTenantDataRef.current;
+      if (refresh) {
+        void refresh().catch((err) => {
+          const pending = ordersRefreshPromiseRef.current;
+          if (pending) {
+            ordersRefreshPromiseRef.current = null;
+            pending.reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        });
+      } else {
+        // Mantém o comportamento anterior no modo de demonstração.
+        setOrdersSyncTick((n) => n + 1);
+      }
     });
   }
 
