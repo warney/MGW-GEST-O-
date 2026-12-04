@@ -178,6 +178,7 @@ ALTER TABLE public.store_implementation_history
       'branding_updated',
       'branding_promo_banner_updated',
       'branding_status_updated',
+      'stock_cost_revalued',
       'homologation_evaluated',
       'homologation_item_updated',
       'homologation_approved',
@@ -348,7 +349,7 @@ BEGIN
           coalesce(btrim(name), '') = ''
           OR sale_price IS NULL
           OR sale_price <= 0
-          OR coalesce(btrim(items), '') = ''
+          OR CASE WHEN jsonb_typeof(items) = 'array' THEN jsonb_array_length(items) = 0 ELSE true END
         )
     )::int
   INTO v_total_combos, v_active_combos, v_invalid_combos
