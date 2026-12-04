@@ -348,7 +348,7 @@ BEGIN
           coalesce(btrim(name), '') = ''
           OR sale_price IS NULL
           OR sale_price <= 0
-          OR coalesce(btrim(items), '') = ''
+          OR CASE WHEN jsonb_typeof(items) = 'array' THEN jsonb_array_length(items) = 0 ELSE true END
         )
     )::int
   INTO v_total_combos, v_active_combos, v_invalid_combos
